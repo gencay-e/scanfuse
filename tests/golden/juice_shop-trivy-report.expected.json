@@ -1,0 +1,13 @@
+{
+  "sample": "public/juice_shop-trivy-report.json",
+  "format": "trivy",
+  "generator": "Trivy, version not in file (SchemaVersion 2, CreatedAt 2024-11-27T04:27:23.523654753Z)",
+  "finding_count": 3,
+  "merged_count": 3,
+  "comment": "The draft oracle had 2 after merge. The two jwt-token secrets are in different files (app.guard.spec.ts line 40, last-login-ip.component.spec.ts line 50), and the README merge rule compares the line range of file locations, so they stay separate. Before this fix scanfuse merged them.",
+  "findings": [
+    {"title": "Asymmetric Private Key", "severity": "High", "hosts": [{"ip": "local", "hostname": "filesystem"}], "identifiers": ["trivy-rule:private-key"], "files": ["lib/insecurity.ts:23"]},
+    {"title": "JWT token", "severity": "Medium", "hosts": [{"ip": "local", "hostname": "filesystem"}], "identifiers": ["trivy-rule:jwt-token"], "files": ["frontend/src/app/app.guard.spec.ts:40"]},
+    {"title": "JWT token", "severity": "Medium", "hosts": [{"ip": "local", "hostname": "filesystem"}], "identifiers": ["trivy-rule:jwt-token"], "files": ["frontend/src/app/last-login-ip/last-login-ip.component.spec.ts:50"]}
+  ]
+}

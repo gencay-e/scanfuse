@@ -2,7 +2,7 @@
 
 **Severity**: Critical
 
-**CVSS Score**: 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)
+**CVSS Score**: 10.0 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)
 
 **Source**: trivy
 
@@ -49,12 +49,16 @@ Update github.com/docker/docker from 25.0.5+incompatible to 23.0.15, 26.1.5, 27.
 ## Evidence
 ### target
 
+Source: trivy; Hosts: local (filesystem)
+
 ```
 go.mod
 ```
 
 
 ### package
+
+Source: trivy; Hosts: local (filesystem)
 
 ```
 Package: github.com/docker/docker

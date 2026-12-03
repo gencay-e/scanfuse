@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from scanfuse.models import Evidence, Finding, Host, Observation
+from scanfuse.models import Evidence, Finding, Host, Observation, PhysicalLocation
 from scanfuse.parsers.base import (
     BaseParser,
     PartialImportError,
@@ -11,6 +11,8 @@ from scanfuse.parsers.base import (
     cve_ids,
     cwe_ids_from_text,
     extract_urls,
+    path_to_uri,
+    positive_int,
 )
 
 
@@ -36,7 +38,17 @@ class SemgrepParser(BaseParser):
             metadata = as_dict(extra.get("metadata"))
             rule_id = str(result.get("check_id") or "semgrep-rule")
             start = as_dict(result.get("start"))
-            path = str(result.get("path") or "unknown")
+            end = as_dict(result.get("end"))
+            raw_path = result.get("path")
+            path = str(raw_path or "unknown")
+            uri = path_to_uri(raw_path) if isinstance(raw_path, str) else None
+            physical = PhysicalLocation(
+                uri=uri,
+                start_line=positive_int(start.get("line")),
+                start_column=positive_int(start.get("col")),
+                end_line=positive_int(end.get("line")),
+                end_column=positive_int(end.get("col")),
+            ) if uri else None
             line = start.get("line")
             message = str(extra.get("message") or rule_id)
             severity = severity_map.get(str(extra.get("severity") or "WARNING").upper(), "Medium")
@@ -48,7 +60,7 @@ class SemgrepParser(BaseParser):
                 hosts=[Host(ip="local", hostname=path)],
                 evidence=[Evidence(type="code-location", data=location)],
                 source_tool="semgrep",
-                observations=[Observation(location=location, source_tool="semgrep")],
+                observations=[Observation(location=location, source_tool="semgrep", physical_location=physical)],
                 identifiers=clean_ids(rule_id, cve_ids(metadata.get("cve")),
                                      cwe_ids_from_text(metadata.get("cwe"))),
                 references=extract_urls(metadata.get("references")),

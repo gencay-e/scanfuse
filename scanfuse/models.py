@@ -2,6 +2,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
+SEVERITY_RANK = {name: len(SEVERITIES) - i for i, name in enumerate(SEVERITIES)}
+
 
 def location_label(method: str | None, location: str | None) -> str:
     """Text for a location as shown in reports, e.g. 'POST /account [id parameter]'."""
@@ -23,6 +26,54 @@ def host_key(host: Host) -> str | None:
     return (host.hostname or "").strip() or None
 
 
+def host_label(host: Host) -> str:
+    """Host as one name: 'ip (hostname)', the IP, or the host name if the IP is not known."""
+    ip = "" if host.ip.lower() == "unknown" else host.ip
+    if ip and host.hostname and host.hostname != ip:
+        return f"{ip} ({host.hostname})"
+    return ip or host.hostname or ""
+
+
+class LogicalLocation(BaseModel):
+    """A SARIF logical location, such as a function or class, as the tool named it."""
+    name: str | None = None
+    fully_qualified_name: str | None = None
+    decorated_name: str | None = None
+    kind: str | None = Field(default=None, description="e.g. 'function', 'type', 'namespace'")
+
+
+class PhysicalLocation(BaseModel):
+    """A place in a file, as a SARIF physicalLocation: the artifact URI and the region in it."""
+    uri: str = Field(..., description="URI reference of the file, relative to uri_base_id if that is set.")
+    uri_base_id: str | None = Field(default=None, description="SARIF uriBaseId, e.g. 'SRCROOT'.")
+    uri_base: str | None = Field(
+        default=None, description="The URI that uri_base_id stands for, if the input names it.",
+    )
+    start_line: int | None = Field(default=None, ge=1)
+    start_column: int | None = Field(default=None, ge=1)
+    end_line: int | None = Field(default=None, ge=1)
+    end_column: int | None = Field(default=None, ge=1)
+
+    def region(self) -> tuple[int | None, int | None, int | None, int | None] | None:
+        """Start line, start column, end line and end column, or None if none of them is known."""
+        values = (self.start_line, self.start_column, self.end_line, self.end_column)
+        return None if all(value is None for value in values) else values
+
+    def region_text(self) -> str | None:
+        """The region for reports, e.g. 'line 5, column 2 to line 5, column 9'. None when it
+        says no more than the start line, which the location already names."""
+        if self.start_column is None and self.end_line is None and self.end_column is None:
+            return None
+
+        def point(line: int | None, column: int | None) -> str:
+            return ", ".join(part for part in (
+                f"line {line}" if line is not None else "", f"column {column}" if column is not None else "",
+            ) if part)
+
+        start, end = point(self.start_line, self.start_column), point(self.end_line, self.end_column)
+        return f"{start} to {end}" if start and end else start or end
+
+
 class Observation(BaseModel):
     """One place where one tool saw a finding: a host, and for web findings a method and location."""
     host: str | None = Field(default=None, description="IP or host name, as in `hosts`. None if the tool names none.")
@@ -32,6 +83,16 @@ class Observation(BaseModel):
         description="URL path, with the parameter if the tool names one (e.g. '/search [q parameter]'). Case-sensitive.",
     )
     source_tool: str
+    logical_locations: list[LogicalLocation] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+        description="SARIF logical locations of this place. Left out of exports when empty.",
+    )
+    physical_location: PhysicalLocation | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="File and region for findings in source code or files. Left out of exports when unknown.",
+    )
 
     @field_validator("host", "location")
     @classmethod
@@ -44,12 +105,35 @@ class Observation(BaseModel):
     def _normalize_method(cls, value: str | None) -> str | None:
         return (value or "").strip().upper() or None
 
-    def place(self) -> tuple[str | None, str | None]:
-        return (self.method, self.location)
+    def place(self, logical: bool = True) -> tuple[str | None, str | None]:
+        """Method and location. Without `logical`, the logical names that the SARIF parser adds to
+        a file or URL location in brackets ('src/a.py:5 [pkg.func]') are left out."""
+        return (self.method, self.location if logical else self.base_location())
+
+    def logical_suffix(self) -> str | None:
+        """The ' [name, ...]' part the SARIF parser adds to a location that also has logical
+        locations, or None if the location has no such part."""
+        names = [name for item in self.logical_locations
+                 if (name := item.fully_qualified_name or item.decorated_name or item.name)]
+        suffix = f" [{', '.join(names)}]" if names else None
+        if suffix and self.location and self.location.endswith(suffix):
+            return suffix
+        return None
+
+    def base_location(self) -> str | None:
+        """The location without the logical names in brackets."""
+        suffix = self.logical_suffix()
+        return self.location[: -len(suffix)] if suffix and self.location else self.location
+
+    def region(self) -> tuple[int | None, int | None, int | None, int | None] | None:
+        return self.physical_location.region() if self.physical_location else None
 
     def label(self) -> str:
-        """Host, method and location as one line, e.g. '10.0.0.1 POST /account'."""
-        return " ".join(part for part in (self.host, self.method, self.location) if part)
+        """Host, method and location as one line, e.g. '10.0.0.1 POST /account', followed by
+        the region of a file location, e.g. 'src/demo.py:5 (line 5, column 2 to line 5, column 9)'."""
+        text = " ".join(part for part in (self.host, self.method, self.location) if part)
+        region = self.physical_location.region_text() if self.physical_location else None
+        return f"{text} ({region})" if text and region else text
 
 
 class Evidence(BaseModel):
@@ -63,6 +147,11 @@ class Evidence(BaseModel):
     hosts: list[str] = Field(
         default_factory=list,
         description="Hosts this evidence belongs to. Set when findings are merged; empty if it cannot be attributed.",
+    )
+    input_files: list[str] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+        description="Input files this evidence was read from. Left out of exports when unknown.",
     )
 
 
@@ -81,6 +170,50 @@ class SourceRecord(BaseModel):
     references: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     cvss_merge_conflict: bool = False
+    input_file: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class MergeOrigin(BaseModel):
+    """The merged report a value comes from: its tool and input file."""
+    source_tool: str
+    input_file: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    def label(self) -> str:
+        return f"{self.source_tool} ({self.input_file})" if self.input_file else self.source_tool
+
+
+class SeverityOrigin(MergeOrigin):
+    value: str
+
+
+class CvssOrigin(MergeOrigin):
+    score: float | None = Field(default=None, ge=0.0, le=10.0)
+    vector: str | None = None
+    version: str | None = Field(default=None, description="'4.0', '3.1', '3.0', '2.0', or None if unknown.")
+
+
+class MergeKey(BaseModel):
+    """The values of the merge identity that the merged findings share."""
+    title: str = Field(..., description="Title as compared: without surrounding space, case folded.")
+    identifiers: list[str] = Field(default_factory=list, description="Identifiers without a tool prefix.")
+    port: str | None = None
+    places: list[str] = Field(default_factory=list, description="(method, location) pairs, e.g. 'GET /login'.")
+
+
+MERGE_RULE = (
+    "same title (ignoring case and surrounding space), same identifiers without a tool prefix "
+    "(CVE, GHSA, CWE, ...), same port, same (method, location) places and file ranges, "
+    "and no different ids of the same tool"
+)
+
+
+class MergeExplanation(BaseModel):
+    """Why findings were merged and which merged report each summary value comes from."""
+    rule: str = MERGE_RULE
+    key: MergeKey
+    merged: list[MergeOrigin] = Field(default_factory=list, description="Each merged finding, in input order.")
+    severity: SeverityOrigin
+    cvss: CvssOrigin | None = None
 
 
 class Finding(BaseModel):
@@ -114,10 +247,87 @@ class Finding(BaseModel):
         default=False,
         description="True when merged findings had incompatible CVSS vectors (different base metrics)",
     )
+    input_file: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Input file the finding was read from. Left out for merged findings, see `merge`.",
+    )
+    merge: MergeExplanation | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Merge rule and the origin of severity and CVSS. Only on merged findings.",
+    )
 
-    def places(self) -> frozenset[tuple[str | None, str | None]]:
-        """The (method, location) pairs of the observations. Part of the merge identity."""
-        return frozenset(o.place() for o in self.observations if o.method or o.location)
+    def merge_lines(self) -> list[str]:
+        """The merge explanation as short lines for the detail reports. Empty if not merged."""
+        m = self.merge
+        if m is None:
+            return []
+        key = m.key
+        matched = [f'title "{key.title}"']
+        if key.identifiers:
+            matched.append("identifiers " + ", ".join(key.identifiers))
+        if key.port:
+            matched.append(f"port {key.port}")
+        if key.places:
+            matched.append("places " + ", ".join(key.places))
+        lines = [
+            f"Rule: {m.rule}",
+            "Matched on: " + "; ".join(matched),
+            "Merged from: " + ", ".join(origin.label() for origin in m.merged),
+            f"Severity: {m.severity.value} from {m.severity.label()}",
+        ]
+        if m.cvss is not None:
+            value = " ".join(str(part) for part in (m.cvss.score, m.cvss.vector) if part is not None)
+            version = f"v{m.cvss.version}" if m.cvss.version else "unknown version"
+            lines.append(f"CVSS: {value} ({version}) from {m.cvss.label()}")
+        for number, ev in enumerate(self.evidence, 1):
+            inputs = ", ".join(ev.input_files) or "unknown"
+            lines.append(f"Evidence {number} ({ev.type}): Source: {ev.source or self.source_tool}; Input: {inputs}")
+        return lines
+
+    def evidence_hosts(self, evidence: Evidence) -> list[str]:
+        """The hosts an evidence item belongs to, as 'ip (hostname)'. Evidence of a finding with
+        one host belongs to that host. Empty if the evidence cannot be attributed to a host."""
+        keys = list(evidence.hosts)
+        if not keys and len(self.hosts) == 1 and (only := host_key(self.hosts[0])):
+            keys = [only]
+        labels: dict[str, str] = {}
+        for host in self.hosts:
+            key = host_key(host)
+            if key and key.lower() not in labels:
+                labels[key.lower()] = host_label(host)
+        return list(dict.fromkeys(labels.get(key.strip().lower(), key) for key in keys))
+
+    def evidence_origin(self, evidence: Evidence) -> str:
+        """Tool and hosts of an evidence item, e.g. 'Source: nuclei; Hosts: 192.0.2.1 (a.test)'.
+        'Hosts: unknown' when the evidence cannot be attributed to a host."""
+        hosts = self.evidence_hosts(evidence)
+        return f"Source: {evidence.source or self.source_tool}; Hosts: {', '.join(hosts) if hosts else 'unknown'}"
+
+    def places(self, logical: bool = True) -> frozenset[tuple[str | None, str | None]]:
+        """The (method, location) pairs of the observations. Part of the merge identity. Without
+        `logical`, locations leave out the logical names in brackets (see Observation.place)."""
+        return frozenset(o.place(logical) for o in self.observations if o.method or o.location)
+
+    def regions(self, logical: bool = True) -> frozenset[tuple[str | None, str | None, tuple[int | None, ...]]]:
+        """The file regions (start and end line and column) of the observations that have a place
+        or a file. Part of the merge identity: two hits of a rule on one line in different columns
+        differ, and so do two hits in different files that carry only a file location (Trivy
+        secrets and misconfigurations)."""
+        return frozenset(
+            (o.method, o.place(logical)[1] or (o.physical_location.uri if o.physical_location else None), region)
+            for o in self.observations
+            if (o.method or o.location or o.physical_location) and (region := o.region()) is not None
+        )
+
+    def logical_places(self) -> frozenset[tuple[str | None, str | None, str]]:
+        """Method, location without logical names, and the logical names, for the observations
+        whose location carries logical names in brackets."""
+        return frozenset(
+            (o.method, o.base_location(), suffix)
+            for o in self.observations if (suffix := o.logical_suffix())
+        )
 
     def affected(self) -> list[str]:
         """Affected host, method and location lines as shown in reports. Observations that

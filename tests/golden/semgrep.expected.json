@@ -1,0 +1,10 @@
+{
+  "sample": "public/extended/semgrep.json",
+  "format": "semgrep",
+  "generator": "Semgrep, version not in file",
+  "finding_count": 1,
+  "merged_count": 1,
+  "findings": [
+    {"title": "Using CBC with PKCS5Padding is susceptible to padding orcale attacks. A malicious actor\ncould discern the difference between plaintext with valid or invalid padding. Further,\nCBC mode does not include any integrity checks. See https://find-sec-bugs.github.io/bugs.htm#CIPHER_INTEGRITY.\nUse 'AES/GCM/NoPadding' instead.\n", "severity": "Medium", "hosts": [{"ip": "local", "hostname": "src/example.java"}], "identifiers": ["CWE-696", "java.lang.security.audit.cbc-padding-oracle.cbc-padding-oracle"], "files": ["src/example.java:64:4"]}
+  ]
+}

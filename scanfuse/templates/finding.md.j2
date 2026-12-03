@@ -59,6 +59,13 @@
 {% endfor %}
 
 {% endif -%}
+{% if finding.merge_lines() -%}
+## Merge explanation
+{% for line in finding.merge_lines() -%}
+- {{ line | md }}
+{% endfor %}
+
+{% endif -%}
 ## Hosts
 {% for host in finding.hosts -%}
 - {{ host.ip | md }}{% if host.hostname %} ({{ host.hostname | md }}){% endif %}{% if host.os %} - OS: {{ host.os | md }}{% endif %}
@@ -69,6 +76,8 @@ No host information.
 ## Evidence
 {% for ev in finding.evidence -%}
 ### {{ ev.type | md }}{% if ev.source %} ({{ ev.source | md }}){% endif %}
+
+{{ finding.evidence_origin(ev) | md }}
 
 {% set fence = ev.data | fence -%}
 {{ fence }}

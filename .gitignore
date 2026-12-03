@@ -22,3 +22,6 @@ dist/
 /md_report/
 /pre_created_folder/
 /scratch/
+
+# mutmut
+mutants/

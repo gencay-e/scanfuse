@@ -1,9 +1,15 @@
-"""Render untrusted report Markdown as restricted HTML fragments."""
+"""Render untrusted report Markdown as restricted HTML: fragments and the report.html page."""
 
+import base64
+import hashlib
+import html
 import re
 
 import markdown
 import nh3
+
+from scanfuse.models import Finding
+from scanfuse.reporters.markdown import INCOMPLETE_WARNING, incomplete_detail
 
 REPORT_TAGS = {
     "a", "b", "blockquote", "br", "code", "del", "div", "em",
@@ -31,3 +37,125 @@ def render_report_fragment(content: str, finding_slugs: set[str] | None = None) 
         attribute_filter=_rewrite_internal_md_link,
         url_schemes={"http", "https", "mailto"},
     )
+
+
+# The HTML report has exactly one inline style and one inline script. The Content-Security-Policy
+# allows only these two, by their SHA-256 hashes, and nothing from other sources; report text
+# cannot add markup that runs or loads anything.
+_REPORT_STYLE = """
+:root { --fg: #24292f; --bg: #ffffff; --muted-bg: #f6f8fa; --border: #d0d7de; --head-bg: #eaeef2; --link: #0969da; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --fg: #e6edf3; --bg: #0d1117; --muted-bg: #161b22; --border: #30363d; --head-bg: #21262d; --link: #4493f8; }
+}
+:root[data-theme="dark"] { --fg: #e6edf3; --bg: #0d1117; --muted-bg: #161b22; --border: #30363d; --head-bg: #21262d; --link: #4493f8; color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+@media print {
+  :root { --fg: #24292f !important; --bg: #ffffff !important; --muted-bg: #f6f8fa !important; --border: #d0d7de !important; --head-bg: #eaeef2 !important; --link: #0969da !important; color-scheme: light !important; }
+  .filter-bar { display: none !important; }
+}
+body { font-family: system-ui, sans-serif; margin: 40px auto; max-width: 900px; padding: 0 12px; line-height: 1.6; color: var(--fg); background: var(--bg); overflow-wrap: anywhere; }
+a { color: var(--link); }
+table { border-collapse: collapse; width: 100%; margin: 20px 0; }
+th, td { border: 1px solid var(--border); padding: 8px; text-align: left; }
+th { background-color: var(--head-bg); }
+pre { background: var(--muted-bg); padding: 15px; overflow-x: auto; border: 1px solid var(--border); }
+code { background: var(--muted-bg); }
+hr { margin: 40px 0; border: 0; border-top: 2px solid var(--border); }
+.filter-bar { padding: 15px; background: var(--muted-bg); border: 1px solid var(--border); margin-bottom: 20px; border-radius: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.incomplete-banner { padding: 12px 15px; margin-bottom: 20px; border: 2px solid #cf222e; border-radius: 4px; background: var(--muted-bg); }
+.filter-bar input, .filter-bar select { padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); }
+"""
+
+_REPORT_SCRIPT = """
+const themeSelector = document.getElementById('reportTheme');
+const themeKey = 'scanfuse.report.theme';
+function applyTheme(value) {
+  if (value === 'light' || value === 'dark') document.documentElement.dataset.theme = value;
+  else delete document.documentElement.dataset.theme;
+}
+try {
+  const savedTheme = localStorage.getItem(themeKey);
+  if (savedTheme === 'light' || savedTheme === 'dark') themeSelector.value = savedTheme;
+} catch (_) { /* Storage may be unavailable for local files. */ }
+applyTheme(themeSelector.value);
+themeSelector.addEventListener('change', () => {
+  applyTheme(themeSelector.value);
+  try {
+    if (themeSelector.value === 'system') localStorage.removeItem(themeKey);
+    else localStorage.setItem(themeKey, themeSelector.value);
+  } catch (_) { /* The selection still works for this report. */ }
+});
+document.getElementById('searchTitle').addEventListener('input', filterFindings);
+document.getElementById('filterSeverity').addEventListener('change', filterFindings);
+function filterFindings() {
+  const search = document.getElementById('searchTitle').value.toLowerCase();
+  const sev = document.getElementById('filterSeverity').value;
+  document.querySelectorAll('.finding-block').forEach(el => {
+    const titleMatch = el.getAttribute('data-title').includes(search);
+    const sevMatch = sev === 'All' || el.getAttribute('data-severity') === sev;
+    el.style.display = (titleMatch && sevMatch) ? 'block' : 'none';
+  });
+}
+"""
+
+
+def _csp_hash(inline: str) -> str:
+    return "'sha256-" + base64.b64encode(hashlib.sha256(inline.encode("utf-8")).digest()).decode("ascii") + "'"
+
+
+REPORT_CSP = (
+    f"default-src 'none'; script-src {_csp_hash(_REPORT_SCRIPT)}; style-src {_csp_hash(_REPORT_STYLE)}; "
+    "base-uri 'none'; form-action 'none'"
+)
+
+
+def render_html(index_content: str, findings: list[Finding], rendered: list[str],
+                errors: list[dict[str, str]] | None = None) -> str:
+    finding_slugs = {finding.slug for finding in findings if finding.slug}
+    index_html = render_report_fragment(index_content, finding_slugs=finding_slugs)
+    finding_htmls = []
+    for finding, content in zip(findings, rendered):
+        html_c = render_report_fragment(content, finding_slugs=finding_slugs)
+        clean_title = html.escape(
+            " ".join([finding.title, *finding.affected()]).strip().lower(), quote=True
+        )
+        # Add an id corresponding to the slug for the anchor links
+        finding_htmls.append(f'<div id="{finding.slug}" class="finding-block" data-severity="{finding.severity}" data-title="{clean_title}"><hr>\n{html_c}</div>')
+
+    html_body = index_html + "\n" + "\n".join(finding_htmls)
+
+    out = "<!DOCTYPE html>\n<html lang='en'>\n<head>\n<meta charset='utf-8'>\n"
+    out += f'<meta http-equiv="Content-Security-Policy" content="{REPORT_CSP}">\n'
+    out += "<meta name='viewport' content='width=device-width, initial-scale=1'>\n"
+    out += "<meta name='color-scheme' content='light dark'>\n"
+    out += "<title>Pentest Report</title>\n"
+    # The report stays usable without JavaScript and follows the system by default.
+    out += f"<style>{_REPORT_STYLE}</style>\n</head>\n<body>\n"
+    if errors:
+        out += (f'<div class="incomplete-banner" role="alert"><strong>{INCOMPLETE_WARNING}</strong> '
+                f'{html.escape(incomplete_detail(errors, "See Import status below."))}</div>\n')
+
+    # Inject Filter Bar
+    out += """
+<div class="filter-bar">
+  <input type="text" id="searchTitle" placeholder="Search by title or location..." aria-label="Search by title or location">
+  <select id="filterSeverity" aria-label="Filter by severity">
+    <option value="All">All Severities</option>
+    <option value="Critical">Critical</option>
+    <option value="High">High</option>
+    <option value="Medium">Medium</option>
+    <option value="Low">Low</option>
+    <option value="Info">Info</option>
+  </select>
+  <label for="reportTheme">Theme</label>
+  <select id="reportTheme">
+    <option value="system">System</option>
+    <option value="light">Light</option>
+    <option value="dark">Dark</option>
+  </select>
+</div>
+"""
+    out += f"<script>{_REPORT_SCRIPT}</script>\n"
+    out += html_body
+    out += "\n</body>\n</html>"
+    return out

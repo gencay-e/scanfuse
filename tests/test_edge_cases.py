@@ -6,12 +6,13 @@ from pathlib import Path
 import pytest
 
 from scanfuse.engine import ScanfuseEngine, csv_safe, md_escape, md_text
-from scanfuse.models import Finding, Host
-from scanfuse.parsers.base import html_to_text
+from scanfuse.models import CvssOrigin, Finding, Host
+from scanfuse.parsers.base import PartialImportError, html_to_text
 from scanfuse.parsers.burp import BurpParser
 from scanfuse.parsers.nessus import NessusParser
 from scanfuse.parsers.nmap import NmapParser
 from scanfuse.parsers.nuclei import NucleiParser
+from scanfuse.parsers.sarif import SarifParser
 from scanfuse.parsers.trivy import TrivyParser
 from scanfuse.parsers.zap import ZapParser
 from scanfuse.utils import deduplicate_findings
@@ -296,6 +297,50 @@ def test_models_cvss_score_nan_inf_rejected() -> None:
         Finding(title="NaN test", severity="High", description="desc", cvss_score=float("nan"), source_tool="test")
     with pytest.raises(ValidationError):
         Finding(title="Inf test", severity="High", description="desc", cvss_score=float("inf"), source_tool="test")
+    for bad_score in (float("nan"), float("inf"), -0.1, 10.1):
+        with pytest.raises(ValidationError):
+            CvssOrigin(source_tool="test", score=bad_score)
+
+
+def test_sarif_reimport_rejects_out_of_range_cvss_origin_score(tmp_path: Path) -> None:
+    sarif_path = tmp_path / "bad-merge-cvss.sarif"
+    sarif_path.write_text(
+        json.dumps(
+            {
+                "version": "2.1.0",
+                "runs": [
+                    {
+                        "tool": {"driver": {"name": "scanfuse"}},
+                        "results": [
+                            {
+                                "ruleId": "r1",
+                                "message": {"text": "desc"},
+                                "properties": {
+                                    "scanfuse-finding-version": 1,
+                                    "title": "Finding",
+                                    "severity": "High",
+                                    "description": "desc",
+                                    "source_tool": "tool-a",
+                                    "merge": {
+                                        "rule": "title",
+                                        "key": {"title": "finding", "identifiers": [], "port": None, "places": []},
+                                        "merged": [{"source_tool": "tool-a"}],
+                                        "severity": {"source_tool": "tool-a", "value": "High"},
+                                        "cvss": {"source_tool": "tool-a", "score": 11.0, "vector": None, "version": None},
+                                    },
+                                },
+                            }
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(PartialImportError) as exc_info:
+        SarifParser().parse(str(sarif_path))
+    assert exc_info.value.findings == []
+    assert "Invalid scanfuse SARIF finding" in str(exc_info.value)
 
 
 def test_virtual_hosts_preserved_on_same_ip() -> None:
@@ -444,9 +489,8 @@ def test_nikto_csv_detection_and_location(tmp_path: Path) -> None:
     engine = ScanfuseEngine(str(tmp_path))
     assert engine._detect_format(str(path)) == "nikto"
     findings = engine.process_file(str(path), "auto")
-    assert len(findings) == 2
-    assert any(f.title == "banner" for f in findings)
-    findings = [f for f in findings if f.title == "Issue"]
+    # The banner row (no ID, method, or URI) is not a finding.
+    assert [f.title for f in findings] == ["Issue"]
     assert findings[0].hosts[0].ip == "192.0.2.1"
     assert findings[0].observations[0].method == "GET"
     assert findings[0].observations[0].location == "/admin"

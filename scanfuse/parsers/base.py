@@ -1,7 +1,9 @@
+import codecs
 import re
 from abc import ABC, abstractmethod
 from html.parser import HTMLParser
 from typing import Any
+from urllib.parse import quote
 
 from scanfuse.models import Finding
 
@@ -9,6 +11,60 @@ from scanfuse.models import Finding
 def as_dict(value: object) -> dict[str, Any]:
     """Return `value` when it is a dict, otherwise an empty dict."""
     return value if isinstance(value, dict) else {}
+
+
+def positive_int(value: object) -> int | None:
+    """A line or column number: an int of at least 1, otherwise None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
+
+
+def path_to_uri(path: str) -> str | None:
+    """A file path as a URI reference for SARIF: relative paths stay relative, absolute paths
+    become file URIs, and characters that are not allowed in a URI are percent-encoded."""
+    text = path.strip().replace("\\", "/")
+    if not text:
+        return None
+    if re.match(r"^[A-Za-z]:/", text):
+        return "file:///" + quote(text, safe="/:")
+    if text.startswith("//"):
+        return "file:" + quote(text, safe="/")
+    if text.startswith("/"):
+        return "file://" + quote(text, safe="/")
+    return quote(text, safe="/")
+
+
+def looks_like_utf16_le(raw: bytes) -> bool:
+    """True when bytes without a BOM follow UTF-16-LE's NUL-in-odd-bytes pattern."""
+    odd_nuls = raw[1::2].count(0)
+    even_nuls = raw[0::2].count(0)
+    return len(raw) >= 4 and odd_nuls > len(raw) // 4 and even_nuls * 4 < odd_nuls
+
+
+def decode_scan_text(raw: bytes, complete: bool = True) -> str:
+    """Text of a scanner file: UTF-16 with a byte order mark, UTF-8 with or without BOM,
+    UTF-16 little endian without BOM (detected via NUL pattern or on decode fallback), otherwise
+    Latin-1.
+
+    A broken UTF-16 file with a byte order mark raises UnicodeDecodeError. With
+    `complete=False` the bytes are the start of a longer file, and a character cut off at
+    the end is left out instead of making the UTF-8 decoding fail.
+    """
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return codecs.getincrementaldecoder("utf-16")().decode(raw, final=complete)
+    if looks_like_utf16_le(raw):
+        try:
+            return codecs.getincrementaldecoder("utf-16-le")().decode(raw, final=complete)
+        except UnicodeDecodeError:
+            pass
+    try:
+        return codecs.getincrementaldecoder("utf-8-sig")().decode(raw, final=complete)
+    except UnicodeDecodeError:
+        if b"\x00" in raw:
+            try:
+                return codecs.getincrementaldecoder("utf-16-le")().decode(raw, final=complete)
+            except UnicodeDecodeError:
+                pass
+        return raw.decode("latin-1")
 
 
 class PartialImportError(ValueError):

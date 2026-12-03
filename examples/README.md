@@ -9,10 +9,10 @@ scanfuse nmap_output_v7.12.xml zaproxy-demo-site_1.4.0.1.xml juice_shop-trivy-re
   -o ../../../examples/sample-report --min-severity Medium --replace
 ```
 
-Running this command parses 206 raw findings, merges them into 162 unique findings, and exports the 49 findings rated Medium or higher into `examples/sample-report/`:
+Running this command parses 206 raw findings, merges them into 163 unique findings, and exports the 50 findings rated Medium or higher into `examples/sample-report/`:
 
-* `report.html`: self-contained HTML report with search, severity filtering, and light/dark themes.
+* `report.html`: self-contained HTML report with a hash-based Content-Security-Policy, search, severity filtering, and light/dark themes.
 * `index.md`: executive summary, risk matrix, findings overview, and affected hosts.
 * `*.md`: one Markdown detail page per finding.
 
-Findings with the same title, shared identifiers, port, and affected `(method, location)` pairs can be merged. Location matching is case-sensitive, and distinct tool-local ID groups from the same scanner stay separate. The report retains per-tool descriptions under **Reported by** and labels evidence with its source.
+Findings with the same title, shared identifiers, port, and affected `(method, location)` pairs can be merged. Location matching is case-sensitive, and distinct tool-local ID groups from the same scanner stay separate. The report retains per-tool descriptions under **Reported by** and labels each evidence item with its source and hosts.

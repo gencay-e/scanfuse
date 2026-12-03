@@ -9,6 +9,10 @@ Complete. All inputs were read.
 {% for e in errors -%}
 - {{ e.file | md }}: {{ e.message | md }}
 {% endfor -%}
+{% endif %}{% if baseline_comparison %}
+
+## Retest comparison
+{{ baseline_comparison.note | md }}
 {% endif %}
 
 ## Executive Summary

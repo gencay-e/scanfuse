@@ -1,0 +1,15 @@
+{
+  "sample": "public/trivy_mix.json",
+  "format": "trivy",
+  "generator": "Trivy, version not in file (legacy pre-0.20 list layout, no SchemaVersion)",
+  "finding_count": 6,
+  "merged_count": 6,
+  "findings": [
+    {"title": "curl: Integer overflow leading to heap-based buffer overflow in Curl_sasl_create_plain_message()", "severity": "High", "hosts": [{"ip": "unknown", "hostname": "trivy-ci-test (alpine 3.7.1)"}], "identifiers": ["CVE-2018-16839"]},
+    {"title": "curl: NTLMv2 type-3 header stack buffer overflow", "severity": "High", "hosts": [{"ip": "unknown", "hostname": "trivy-ci-test (alpine 3.7.1)"}], "identifiers": ["CVE-2019-3822"]},
+    {"title": "curl: Use-after-free when closing \"easy\" handle in Curl_close()", "severity": "High", "hosts": [{"ip": "unknown", "hostname": "trivy-ci-test (alpine 3.7.1)"}], "identifiers": ["CVE-2018-16840"]},
+    {"title": "git: Improper handling of PATH allows for commands to be executed from the current directory", "severity": "High", "hosts": [{"ip": "unknown", "hostname": "trivy-ci-test (alpine 3.7.1)"}], "identifiers": ["CVE-2018-19486"]},
+    {"title": "git: arbitrary code execution via .gitmodules", "severity": "High", "hosts": [{"ip": "unknown", "hostname": "trivy-ci-test (alpine 3.7.1)"}], "identifiers": ["CVE-2018-17456"]},
+    {"title": "lodash: Prototype pollution in utilities function", "severity": "High", "hosts": [{"ip": "unknown", "hostname": "node-app/package-lock.json"}], "identifiers": ["CVE-2018-16487"]}
+  ]
+}

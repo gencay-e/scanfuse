@@ -1,0 +1,76 @@
+name: Mutation testing
+
+# Weekly mutmut run over the parsers and the merge engine. Surviving mutants are reported in the
+# job summary and in the uploaded artifact; they do not fail the job.
+
+on:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutmut:
+    name: mutmut (parsers, engine, merge)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      # Fewer Hypothesis examples per metamorphic test: each mutant reruns them.
+      SCANFUSE_METAMORPHIC_EXAMPLES: "3"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        run: python -m pip install uv
+
+      - name: Install dependencies (locked)
+        run: uv sync --locked --extra dev
+
+      - name: Run mutmut
+        # Scope and test selection: [tool.mutmut] in pyproject.toml.
+        run: uv run --locked --with mutmut==3.10.0 mutmut run --max-children "$(nproc)"
+
+      - name: Collect results
+        if: always()
+        run: |
+          uv run --locked --with mutmut==3.10.0 mutmut export-cicd-stats
+          uv run --locked --with mutmut==3.10.0 mutmut results > mutants/results.txt
+          cp mutants/mutmut-cicd-stats.json mutants/results.txt "$RUNNER_TEMP/"
+
+      - name: Write job summary
+        if: always()
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          tmp = os.environ["RUNNER_TEMP"]
+          stats = json.load(open(f"{tmp}/mutmut-cicd-stats.json"))
+          print("## Mutation testing\n")
+          print("| " + " | ".join(stats) + " |")
+          print("|" + "---|" * len(stats))
+          print("| " + " | ".join(str(v) for v in stats.values()) + " |\n")
+          survivors = [line.strip() for line in open(f"{tmp}/results.txt") if line.strip().endswith(": survived")]
+          print(f"<details><summary>{len(survivors)} surviving mutants</summary>\n")
+          print("Show one with `mutmut show <name>` after `mutmut run`, or read the artifact.\n")
+          print("```")
+          print("\n".join(s.removesuffix(": survived") for s in survivors[:3000]))
+          print("```\n</details>")
+          PY
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: mutmut-results
+          path: |
+            mutants/results.txt
+            mutants/mutmut-cicd-stats.json
+            mutants/scanfuse/
+          if-no-files-found: warn

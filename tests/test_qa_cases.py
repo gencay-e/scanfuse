@@ -5,6 +5,7 @@ from typer.testing import CliRunner
 
 from scanfuse.cli import app
 from scanfuse.engine import ScanfuseEngine
+from scanfuse.utils import mark_input
 
 
 @pytest.mark.parametrize("format_hint, payload, expected", [
@@ -45,7 +46,9 @@ def test_existing_qa_cases_export_without_data_loss(tmp_path, monkeypatch, forma
         assert not output.exists()
         return
     exported = json.loads((output / "report.json").read_text(encoding="utf-8"))["findings"]
-    assert exported == [f.model_dump() for f in findings]
+    # The CLI adds the input file to each finding and evidence item.
+    assert exported == [f.model_dump() for f in mark_input(findings, source.name)]
+    assert all(f["input_file"] == source.name for f in exported)
     if format_hint == "burp":
         assert "INVALID_BASE64_!!!" in exported[0]["evidence"][0]["data"]
     if "Some string cause" in payload:

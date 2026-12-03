@@ -1,0 +1,12 @@
+{
+  "sample": "public/nmap_v6.40.xml",
+  "format": "nmap",
+  "generator": "Nmap 6.40 (nmaprun@version)",
+  "finding_count": 3,
+  "merged_count": 3,
+  "findings": [
+    {"title": "Open Port: 111/tcp (rpcbind)", "severity": "Info", "hosts": [{"ip": "127.0.0.1", "hostname": "localhost.localdomain"}], "port": "111/tcp"},
+    {"title": "Open Port: 2049/tcp (nfs)", "severity": "Info", "hosts": [{"ip": "127.0.0.1", "hostname": "localhost.localdomain"}], "port": "2049/tcp"},
+    {"title": "Open Port: 5432/tcp (postgresql)", "severity": "Info", "hosts": [{"ip": "127.0.0.1", "hostname": "localhost.localdomain"}], "port": "5432/tcp"}
+  ]
+}

@@ -5,8 +5,9 @@ from pathlib import Path
 
 from fpdf import FPDF
 
-from scanfuse.engine import OutputExistsError
 from scanfuse.models import Finding
+from scanfuse.publish import OutputExistsError
+from scanfuse.reporters.markdown import INCOMPLETE_WARNING, incomplete_detail
 
 
 def _exists_message(target: Path) -> str:
@@ -22,6 +23,7 @@ def export_pdf(
     errors: list[dict[str, str]] | None = None,
     replace: bool = False,
     resolved: list[Finding] | None = None,
+    baseline_note: str | None = None,
 ) -> list[str]:
     target = output_dir / "report.pdf"
     if target.exists() and not replace:
@@ -35,6 +37,17 @@ def export_pdf(
         is_unicode = False
 
     class ReportPDF(FPDF):
+        def header(self) -> None:
+            # Every page of an incomplete run starts with the warning.
+            if not errors:
+                return
+            self.set_font(font_name, size=10)
+            self.set_text_color(207, 34, 46)
+            self.multi_cell(0, 6, s(f"{INCOMPLETE_WARNING} {incomplete_detail(errors, 'See Import errors on page 1.')}"),
+                            border=1, new_x="LMARGIN", new_y="NEXT")
+            self.set_text_color(0, 0, 0)
+            self.ln(2)
+
         def footer(self) -> None:
             self.set_y(-12)
             self.set_font(font_name, size=8)
@@ -76,6 +89,10 @@ def export_pdf(
         for error in errors:
             for key, value in error.items():
                 pdf.multi_cell(0, 5, s(f"{key}: {value}"), new_x="LMARGIN", new_y="NEXT")
+    if baseline_note:
+        pdf.ln(3)
+        pdf.set_font(font_name, size=10)
+        pdf.multi_cell(0, 5, s(f"Retest comparison: {baseline_note}"), new_x="LMARGIN", new_y="NEXT")
     if resolved:
         pdf.ln(3)
         pdf.set_font(font_name, size=11)
@@ -156,6 +173,9 @@ def export_pdf(
             pdf.multi_cell(0, 6, s("Tags: " + ", ".join(finding.tags)), new_x="LMARGIN", new_y="NEXT")
         for source in finding.sources:
             pdf.multi_cell(0, 6, s(f"Reported by: {source.source_tool} | {source.title} | {source.severity}"), new_x="LMARGIN", new_y="NEXT")
+        merge_lines = finding.merge_lines()
+        if merge_lines:
+            pdf.multi_cell(0, 6, s("Merge explanation:\n" + "\n".join(merge_lines)), new_x="LMARGIN", new_y="NEXT")
         for evidence in finding.evidence:
             max_chars = 12000
             data = f"{evidence.data}\n{evidence.code}" if evidence.code else evidence.data
@@ -164,7 +184,7 @@ def export_pdf(
             pdf.multi_cell(
                 0,
                 6,
-                s(f"Evidence ({evidence.type}): {data}"),
+                s(f"Evidence ({evidence.type}; {finding.evidence_origin(evidence)}): {data}"),
                 new_x="LMARGIN",
                 new_y="NEXT",
             )

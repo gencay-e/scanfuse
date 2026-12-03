@@ -78,12 +78,16 @@ It should be noted that various attacks exist against SSL in general, and in the
 ## Evidence
 ### path
 
+Source: burp; Hosts: 127.0.0.1
+
 ```
 /
 ```
 
 
 ### burp-details
+
+Source: burp; Hosts: 127.0.0.1
 
 ```
 Confidence: Certain

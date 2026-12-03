@@ -40,6 +40,53 @@ def test_nikto_detection_and_parser_share_utf16_xml_encoding(tmp_path):
     assert NiktoParser().parse(str(source))[0].title == "UTF16 finding"
 
 
+@pytest.mark.parametrize("title", ["Caf\u00e9 header", "Caf\u00e9 headers"])
+def test_nikto_latin1_csv_is_not_read_as_utf16(tmp_path, title):
+    # The two titles give files of 78 and 79 bytes. An even byte count used to decode as UTF-16
+    # garbage: one finding "Nikto finding" on host "unknown", or no detected format.
+    from scanfuse.engine import ScanfuseEngine
+
+    source = tmp_path / "latin1.csv"
+    source.write_bytes(f'"Nikto - v2.1.6"\n"web.test","192.0.2.1","80","000001","GET","/","{title}"\n'
+                       .encode("latin-1"))
+    assert ScanfuseEngine._detect_format(str(source)) == "nikto"
+    (finding,) = NiktoParser().parse(str(source))
+    assert (finding.title, finding.hosts[0].ip) == (title, "192.0.2.1")
+
+
+def test_nikto_utf16_without_bom_is_still_read(tmp_path):
+    from scanfuse.engine import ScanfuseEngine
+
+    source = tmp_path / "utf16le.csv"
+    source.write_bytes('"Nikto - v2.1.6"\n"web.test","192.0.2.1","80","1","GET","/","Caf\u00e9"\n'
+                       .encode("utf-16-le"))
+    assert [f.title for f in NiktoParser().parse(str(source))] == ["Caf\u00e9"]
+
+    ascii_csv = tmp_path / "ascii_utf16le.csv"
+    ascii_csv.write_bytes('"Nikto - v2.1.6"\n"web.test","192.0.2.1","80","1","GET","/","Test"\n'
+                          .encode("utf-16-le"))
+    assert ScanfuseEngine._detect_format(str(ascii_csv)) == "nikto"
+    assert [f.title for f in NiktoParser().parse(str(ascii_csv))] == ["Test"]
+
+    ascii_json = tmp_path / "ascii_utf16le.json"
+    ascii_json.write_bytes('{"host":"192.0.2.1","vulnerabilities":[{"id":"1","msg":"Hi"}]}'
+                           .encode("utf-16-le"))
+    assert ScanfuseEngine._detect_format(str(ascii_json)) == "nikto"
+    assert [f.title for f in NiktoParser().parse(str(ascii_json))] == ["Hi"]
+
+    from scanfuse.parsers.base import decode_scan_text, looks_like_utf16_le
+
+    mixed_raw = '"Nikto - v2.1.6"\n"web.test","192.0.2.1","80","1","GET","/","\u0100\u4e00"\n'.encode("utf-16-le")
+    assert looks_like_utf16_le(mixed_raw) is True
+    assert "\u0100\u4e00" in decode_scan_text(mixed_raw)
+    assert looks_like_utf16_le(b"\x00" * 20) is False
+    assert looks_like_utf16_le("hello".encode("utf-16-be")) is False
+
+    mixed_csv = tmp_path / "mixed_utf16le.csv"
+    mixed_csv.write_bytes(mixed_raw)
+    assert [f.title for f in NiktoParser().parse(str(mixed_csv))] == ["\u0100\u4e00"]
+
+
 def test_nikto_rejects_unknown_xml_root_with_item(tmp_path):
     source = tmp_path / "other.xml"
     source.write_text("<other><item id='1'>not nikto</item></other>", encoding="utf-8")

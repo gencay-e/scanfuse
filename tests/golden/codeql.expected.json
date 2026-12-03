@@ -1,0 +1,10 @@
+{
+  "sample": "public/extended/codeql.sarif",
+  "format": "sarif",
+  "generator": "CodeQL (version not in file)",
+  "finding_count": 1,
+  "merged_count": 1,
+  "findings": [
+    {"title": "SQL query built from user-controlled sources", "severity": "High", "identifiers": ["py/sql-injection"], "cvss_score": 8.8, "files": ["src/example.py:16:20"]}
+  ]
+}

@@ -26,12 +26,16 @@ Disable HTTP compression on the server or ignored if there is no secret in the p
 ## Evidence
 ### path
 
+Source: burp; Hosts: 127.0.0.1
+
 ```
 /
 ```
 
 
 ### burp-details
+
+Source: burp; Hosts: 127.0.0.1
 
 ```
 Confidence: Tentative

@@ -10,11 +10,12 @@ from rich.console import Console
 from rich.markup import escape
 
 from scanfuse import __version__
-from scanfuse.baseline import compare_baseline
+from scanfuse.baseline import ScopeCheck, compare_baseline
 from scanfuse.config import apply_overrides, load_config
 from scanfuse.engine import OutputExistsError, ScanfuseEngine
 from scanfuse.models import Finding
 from scanfuse.parsers.base import PartialImportError
+from scanfuse.utils import mark_input
 
 app = typer.Typer(
     name="scanfuse",
@@ -162,14 +163,16 @@ def parse(
                 raise
 
         display_path = "stdin" if is_temp else target_path
+        # Reports name the file only: a full path would show local folder and user names.
+        input_name = "stdin" if is_temp else os.path.basename(target_path)
         console.print(f"[bold blue]scanfuse[/bold blue] > Parsing {escape(display_path)} (Format: {input_format})")
 
         try:
-            findings = engine.process_file(target_path, input_format)
+            findings = mark_input(engine.process_file(target_path, input_format), input_name)
             all_findings.extend(findings)
             console.print(f"[green]OK[/green] Found {len(findings)} findings in {escape(display_path)}.")
         except PartialImportError as e:
-            all_findings.extend(e.findings)
+            all_findings.extend(mark_input(e.findings, input_name))
             message = str(e).replace(target_path, display_path)
             console.print(f"[red]Error parsing {escape(display_path)}:[/red] {escape(message)}")
             errors.append({"file": display_path, "message": message})
@@ -181,7 +184,12 @@ def parse(
             if is_temp:
                 os.remove(target_path)
 
-    if all_findings or baseline is not None or config_error is not None:
+    engine.scope = engine.report_scope(host_filter, min_severity_name, config)
+
+    imported_resolved = [f for f in all_findings if f.status == "resolved"]
+    all_findings = [f for f in all_findings if f.status != "resolved"]
+
+    if all_findings or imported_resolved or baseline is not None or config_error is not None or (replace and not errors):
         ignore_rules: list[str] = list(config.get("ignore_titles", []))
         if config_path.exists() and config_error is None:
             console.print(f"[bold blue]scanfuse[/bold blue] > Loaded {len(ignore_rules)} ignore rules from {escape(str(config_path))}")
@@ -190,6 +198,7 @@ def parse(
         # finding come only from the selected hosts.
         if host_filter:
             all_findings = engine.filter_by_host(all_findings, host_filter)
+            imported_resolved = engine.filter_by_host(imported_resolved, host_filter)
 
         # Deduplicate next so that multi-tool evidence and consolidated max severity are preserved
         from scanfuse.utils import deduplicate_findings
@@ -197,19 +206,30 @@ def parse(
         all_findings = deduplicate_findings(all_findings)
         if len(all_findings) < original_count:
             console.print(f"[bold yellow]scanfuse[/bold yellow] > Merged {original_count} findings into {len(all_findings)}.")
+        if imported_resolved:
+            imported_resolved = deduplicate_findings(imported_resolved)
 
         if config_error is None:
             all_findings = apply_overrides(all_findings, config)
-
+            if imported_resolved:
+                imported_resolved = apply_overrides(imported_resolved, config)
 
         if baseline is not None:
             try:
                 def scope_previous(previous: list[Finding]) -> list[Finding]:
                     return engine.filter_by_host(previous, host_filter) if host_filter else previous
 
+                scope_check = ScopeCheck(engine.scope)
                 resolved = compare_baseline(
                     all_findings, baseline, complete=not errors, filter_previous=scope_previous,
+                    scope=scope_check,
                 )
+                engine.baseline_comparison = scope_check.summary()
+                note = engine.baseline_comparison["note"]
+                if scope_check.baseline is None:
+                    console.print(f"[yellow]Note: {escape(note)}[/yellow]")
+                elif scope_check.differences:
+                    console.print(f"[bold yellow]Warning: {escape(note)}[/bold yellow]")
                 if config_error is None:
                     resolved = apply_overrides(resolved, config)
                 engine.resolved = engine.filter_findings(
@@ -219,12 +239,16 @@ def parse(
                 message = f"{baseline}: {exc}"
                 console.print(f"[red]Error: {escape(message)}[/red]")
                 errors.append({"file": str(baseline), "message": str(exc)})
+        elif imported_resolved:
+            engine.resolved = engine.filter_findings(
+                imported_resolved, min_severity=min_severity_name, ignore_rules=ignore_rules,
+            )
 
         all_findings = engine.filter_findings(all_findings, min_severity=min_severity_name, ignore_rules=ignore_rules)
         if not all_findings:
             console.print("[yellow]No findings left after applying filters.[/yellow]")
-            if baseline is None and not errors:
-                raise typer.Exit(code=EXIT_INCOMPLETE if errors else 0)
+            if baseline is None and not engine.resolved and not errors and not replace:
+                raise typer.Exit(code=0)
 
         console.print(f"[bold blue]scanfuse[/bold blue] > Exporting {len(all_findings)} findings to {escape(output)}/")
 
@@ -250,7 +274,7 @@ def parse(
             raise typer.Exit(code=EXIT_INCOMPLETE)
         console.print("[green]OK[/green] Done.")
 
-    if not all_findings and not errors and baseline is None:
+    if not all_findings and not engine.resolved and not errors and baseline is None and not replace:
         console.print("[yellow]The input contains no findings. Nothing was exported.[/yellow]")
 
     if errors:

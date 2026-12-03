@@ -4,7 +4,7 @@
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/gencay-e/scanfuse/blob/main/LICENSE)
 [![CI](https://github.com/gencay-e/scanfuse/actions/workflows/ci.yml/badge.svg)](https://github.com/gencay-e/scanfuse/actions/workflows/ci.yml)
 
-`scanfuse` is an offline CLI that normalizes scan output across 11 scanner output formats (Nmap, Nuclei, OWASP ZAP, Burp Suite, Nessus, Trivy, SARIF, Semgrep, Grype, Nikto, and testssl.sh), deduplicates findings across tools and hosts, and writes unified reports as Markdown, standalone HTML, JSON, CSV, SARIF, or PDF. It runs locally and makes no network requests.
+`scanfuse` is an offline CLI that normalizes the output of 11 scanner formats (Nmap, Nuclei, OWASP ZAP, Burp Suite, Nessus, Trivy, SARIF, Semgrep, Grype, Nikto, and testssl.sh), deduplicates findings across tools and hosts, and writes unified reports as Markdown, standalone HTML, JSON, CSV, SARIF, or PDF. It runs locally and makes no network requests.
 
 <img alt="Scan files from Nmap, Nuclei, ZAP, Burp, Nessus, Trivy, SARIF, Semgrep, Grype, Nikto, and testssl.sh go into scanfuse, which outputs index.md, report.html, report.json, report.csv, report.sarif, or report.pdf" src="https://raw.githubusercontent.com/gencay-e/scanfuse/main/docs/images/scanfuse-flow.svg" width="900">
 
@@ -16,7 +16,7 @@ Release history is in [CHANGELOG.md](https://github.com/gencay-e/scanfuse/blob/m
 
 <img alt="Finding detail view in the standalone HTML report" src="https://raw.githubusercontent.com/gencay-e/scanfuse/main/docs/images/report-finding.png" width="900">
 
-`report.html` adapts automatically to system light and dark preferences and includes an interactive search bar, severity filter, and persistent theme selector. The screenshots above come from the sample report in [examples/](https://github.com/gencay-e/scanfuse/tree/main/examples), generated from five tools (Nmap, ZAP, Trivy, Burp, and Nessus).
+`report.html` follows the system light or dark setting and has a search bar, a severity filter, and a theme selector that remembers its choice. The screenshots above come from the sample report in [examples/](https://github.com/gencay-e/scanfuse/tree/main/examples), generated from five tools (Nmap, ZAP, Trivy, Burp, and Nessus).
 
 ## Install
 
@@ -42,7 +42,7 @@ scanfuse scan.xml --config rules.yaml --baseline previous/report.json -o retest
 cat scan.json | scanfuse -o report
 ```
 
-Pass one or more scan files, or `-` to read standard input. Format detection (`-f auto`, the default) handles all 11 formats automatically; specify `-f` when an input is ambiguous or minimal (such as an empty JSON array).
+Pass one or more scan files, or `-` to read standard input. Format detection (`-f auto`, the default) recognizes all 11 formats; specify `-f` when an input is ambiguous or minimal (such as an empty JSON array).
 
 ### Options
 
@@ -69,12 +69,47 @@ Pass one or more scan files, or `-` to read standard input. Format detection (`-
 | `zap` | OWASP ZAP XML (1.x and 2.x), including `param`, `attack`, `otherinfo`, CWE, and WASC IDs. |
 | `burp` | Burp Suite XML issues export, preserving HTTP request/response evidence and classifications. |
 | `nessus` | Tenable `.nessus` XML (IPv4 and IPv6 addresses, CVSS scores, and plugin IDs). |
-| `trivy` | Trivy JSON object and legacy list reports (vulnerabilities and misconfigurations). |
-| `sarif` | SARIF 2.1.0 (CodeQL, Semgrep `--sarif`, and others). Uses rule title/name as title and `path:line` as location. |
-| `semgrep` | Semgrep `--json`, retaining CWE/CVE metadata and `path:line` locations. |
-| `grype` | Grype `-o json`, selecting the highest valid CVSS score and matching vector. |
+| `trivy` | Trivy JSON object and legacy list reports (vulnerabilities and misconfigurations). Misconfigurations and secrets with a `StartLine` keep their `Target` file and lines in an observation's `physical_location`. CVSS as described in [CVSS selection](#cvss-selection-for-grype-and-trivy). Assets as described in [Trivy assets](#trivy-assets). |
+| `sarif` | SARIF 2.1.0 (CodeQL, Semgrep `--sarif`, and others). Uses rule title/name as title and `path:line` as location. File locations (artifact URI, `uriBaseId` with its base URI, and region) are kept in the observation's `physical_location`; URL artifacts (`http`, `https`) are hosts, not files. Logical locations (`fullyQualifiedName`, `name`, `kind`) are kept in the observation's `logical_locations`, also when the result has a file location; their names are then added to the location in brackets, for example `src/shop/cart.py:42 [shop.cart.Cart.checkout]`, so results in different functions on the same line stay separate. Without a file location, the logical names are the location. |
+| `semgrep` | Semgrep `--json`, retaining CWE/CVE metadata and `path:line` locations. The file, start line and column, and end line and column are kept in the observation's `physical_location`, shown in the detail report (for example `src/demo.py:5 (line 5, column 2 to line 5, column 9)`), and written to the SARIF export. Two hits of one rule on the same line in different columns are separate findings. |
+| `grype` | Grype `-o json`. CVSS as described in [CVSS selection](#cvss-selection-for-grype-and-trivy). |
 | `nikto` | Nikto JSON (host lists or nested wrapper objects), XML, and CSV, keeping HTTP methods and URLs with query strings. |
 | `testssl` | testssl.sh `--jsonfile` and `--jsonfile-pretty`. Skips non-finding statuses (`OK`, `INFO`, `DEBUG`, `NONE`, `WARN`, `WARNING`); stops with an import error on `FATAL`. |
+
+### CVSS selection for Grype and Trivy
+
+Grype and Trivy often list several CVSS entries per vulnerability. scanfuse keeps exactly one, with the score and vector taken from the same entry:
+
+1. Only valid scores count: a number from 0 to 10. Other values are ignored.
+2. The newest CVSS version with a valid score wins: v4.0, then v3 (3.0 and 3.1 rank equal), then v2. A v2 score never replaces a v3 or v4 score, even when it is higher.
+3. Within that version:
+   * Trivy uses the `nvd` score if there is one, otherwise the highest score. Equal scores go to the provider name that sorts first.
+   * Grype uses the highest score. Equal scores go to the entry listed first (order: `cvss`, `cvssData`, `cvssV3`, `cvssV2`).
+4. Without any valid score, only a vector is kept: the one of the newest version.
+
+Trivy reads `V40Score`/`V40Vector`, `V3Score`/`V3Vector` and `V2Score`/`V2Vector`. Grype reads the version from the entry's `version` field, then from the legacy `cvssV3`/`cvssV2` key, then from the vector (`CVSS:4.0/`, `CVSS:3.x/`, or a v2 vector with `Au:`). A Grype score whose version cannot be determined ranks below v2. The output has no separate version field; v3 and v4 vectors carry the version in their prefix.
+
+The same rule decides the summary CVSS of findings that several tools report and scanfuse merges:
+
+1. The newest CVSS version wins: v4.0, then v3 (3.0 and 3.1 rank equal), then v2, then scores whose version is unknown. A Nessus v2 score of 7.5 therefore loses to a Trivy v3 score of 6.1.
+2. Within that version the highest score wins. Equal scores go to the finding that has a vector.
+3. Score and vector always come from the same finding. Without any score, the vector of the newest version is kept.
+
+The version comes from the vector: `CVSS:4.0/` is v4.0, `CVSS:3.0/` and `CVSS:3.1/` are v3, and a vector that starts with `AV:`, `AC:` and `Au:` (optionally with a `CVSS2#` prefix or in parentheses) is v2. A score without a vector, or with a vector in another form, has an unknown version. `merge.cvss` in `report.json` and the **Merge explanation** of the detail report name the chosen score, vector, version, tool, and input file.
+
+### Trivy assets
+
+scanfuse reports each Trivy finding on one asset, shown as its host name.
+
+Current Trivy writes a JSON object. There, the asset comes from the report, never from a result's `Target`:
+
+1. `ArtifactName`, for example `registry.example/shop/web:1.4`, `/home/ci/shop`, or a repository URL.
+2. Without `ArtifactName`: the first `Metadata.RepoTags` entry, then the first `Metadata.RepoDigests` entry, then `Metadata.ImageID`.
+3. `ArtifactName` `.` (a scan of the current directory) or no name at all: a local asset named after `ArtifactType` (for example `filesystem`), or `artifact` if the type is missing too.
+
+The `Target` of each result (an OS label, a lock file, a Dockerfile path) stays in the finding's `target` evidence. If the report has `Metadata.ImageID` or `Metadata.RepoDigests`, every finding also gets an `artifact` evidence entry with the asset name, `ArtifactType`, image ID, and repo digests, so two builds under the same tag can be told apart in the report.
+
+Older Trivy versions write a bare list of results without `ArtifactName`, `ArtifactType`, or `Metadata`. scanfuse cannot know the image ID, digest, or artifact type there, and it does not add `artifact` evidence. Each result's `Target` becomes the asset, including the OS suffix Trivy adds (for example `shop-web:1.4 (alpine 3.19.1)`). Language package results that follow an OS package result stay on that image's asset. scanfuse treats a result as a language package result if its `Class` is `lang-pkgs`, its `Type` is a known language package type (such as `npm` or `pip`), or its `Target` is a path with `/` and no `:`. Any other result starts a new asset. An empty or `.` target becomes the local asset `artifact`.
 
 ### Existing reports and safe overwriting
 
@@ -86,7 +121,7 @@ If replacement fails mid-step, `scanfuse` restores the prior files from staging 
 
 ### Incomplete runs and exit codes
 
-An input, configuration, or baseline error makes `scanfuse` exit with code 1. If the run recovered findings, requested a baseline comparison, or encountered a configuration error, it writes a report marked incomplete. JSON sets `"complete": false` and lists `errors`, Markdown and HTML show an **INCOMPLETE** banner, CSV uses `Import Status`, SARIF sets `executionSuccessful: false`, and PDF lists import errors.
+An input, configuration, or baseline error makes `scanfuse` exit with code 1. If the run recovered findings, requested a baseline comparison, or encountered a configuration error, it writes a report marked incomplete. JSON sets `"complete": false` and lists `errors`, CSV uses `Import Status` and `report.csv.status.json`, and SARIF sets `executionSuccessful: false`. Markdown (`index.md` and every finding page), HTML, and PDF (every page) start with a `WARNING: INCOMPLETE REPORT.` banner that gives the number of input problems and points to the list of them (**Import status** in `index.md` and HTML, **Import errors** on the first PDF page).
 
 | Code | Meaning |
 |---|---|
@@ -96,19 +131,22 @@ An input, configuration, or baseline error makes `scanfuse` exit with code 1. If
 
 ## Deduplication and filter order
 
-Findings from multiple inputs are merged when all five keys match:
+Findings from multiple inputs are merged when all six keys match:
 
 * Title (ignoring surrounding whitespace and case)
 * Shared non-tool identifiers (`CVE`, `GHSA`, `CWE`, `WASC`)
 * Port
 * Set of `(method, location)` pairs from `observations` (HTTP methods normalized to upper case; URL paths, parameters, and `path:line` values compared case-sensitively)
+* For file locations, the line and column range (start line, start column, end line, end column) of each observation, so two hits of one rule on the same line in different columns stay separate, while the same range imported twice is merged
 * Tool-local IDs when reported by the same tool (e.g., two distinct Nessus plugin IDs remain separate)
 
-Merged findings preserve every host, observation, and raw evidence entry (tagged with `source` and `hosts`), keeping per-tool descriptions, severities, and remediations under **Reported by** (`sources` in JSON). The consolidated severity is the maximum reported severity; the summary CVSS score is the highest valid base score paired with its own vector. If tools supply CVSS vectors whose base metrics disagree, `cvss_merge_conflict` is set to `true`.
+Merged findings preserve every host, observation, and raw evidence entry (tagged with `source` and `hosts`), keeping per-tool descriptions, severities, and remediations under **Reported by** (`sources` in JSON). The consolidated severity is the maximum reported severity; the summary CVSS score comes from the newest CVSS version and is the highest score within it, paired with its own vector (see [CVSS selection](#cvss-selection-for-grype-and-trivy)). If tools supply CVSS vectors whose base metrics disagree, `cvss_merge_conflict` is set to `true`.
+
+Every export names the tool and the hosts of each evidence entry: JSON and SARIF in the `source` and `hosts` fields, the CSV `Evidence` column in the header of each entry (for example `http-request (Source: nuclei; Hosts: 192.0.2.11 (alpha.example.test)):`), and Markdown, HTML, and PDF in a `Source: ...; Hosts: ...` line next to the evidence. Evidence that several hosts share lists all of them. Evidence of a finding with a single host belongs to that host. Evidence that cannot be attributed to one host reads `Hosts: unknown`.
 
 Processing order:
 
-1. `--host` filter on raw parsed findings (dropping unmatching observations and attributed evidence so merged scores reflect only selected hosts).
+1. `--host` filter on raw parsed findings (dropping non-matching observations and attributed evidence so merged scores reflect only selected hosts).
 2. Deduplication.
 3. `overrides` and `exclusions` from configuration.
 4. `--baseline` retest comparison (when enabled).
@@ -119,12 +157,20 @@ Processing order:
 
 ### JSON (`report.json`)
 
-Schema version 2 writes a top-level object:
+`report.json` is a top-level object with `schema_version` 2. [`schemas/report.schema.json`](https://github.com/gencay-e/scanfuse/blob/main/schemas/report.schema.json) describes it as a JSON Schema (draft 2020-12), including the fields added in 1.3.0; `tests/test_report_schema.py` validates real exports against it.
 
 ```json
 {
   "schema_version": 2,
+  "tool_version": "1.3.0",
   "complete": true,
+  "scope": {
+    "scanner_families": ["zap"],
+    "host_filter": null,
+    "min_severity": null,
+    "config_fingerprint": "sha256:a1395f90557cda8bad07e136a8ec6f0fd9e54291cd43751666eb48163162d04d"
+  },
+  "baseline_comparison": null,
   "errors": [],
   "findings": [
     {
@@ -147,12 +193,37 @@ Schema version 2 writes a top-level object:
       ],
       "sources": [],
       "tags": [],
-      "cvss_merge_conflict": false
+      "cvss_merge_conflict": false,
+      "input_file": "zap.xml"
     }
   ],
   "resolved": []
 }
 ```
+
+Provenance fields of each finding:
+
+* `input_file`: the name of the input file the finding was read from, without its folder (`stdin` for `-`). Merged findings have no `input_file`; see `merge`.
+* `evidence[].input_files`: the input files of each evidence entry. Evidence that several inputs report the same way lists every file.
+* `sources[].input_file`: the input file of each merged report.
+* `merge`: only on merged findings. It holds:
+  * `rule`: the merge identity in words (see [Deduplication and filter order](#deduplication-and-filter-order)).
+  * `key`: the shared values of that identity: `title` (case folded, as compared), `identifiers` without a tool prefix, `port`, and `places` (method and location pairs, sorted).
+  * `merged`: `source_tool` and `input_file` of each merged report, in input order.
+  * `severity`: the summary severity (`value`) with the `source_tool` and `input_file` it comes from. A configuration override sets `source_tool` to `configuration override`.
+  * `cvss`: the summary `score`, `vector`, and CVSS `version` (`4.0`, `3.1`, `3.0`, `2.0`, or `null` when unknown) with their `source_tool` and `input_file`, or `null` without CVSS data.
+
+  If several merged reports have the same summary severity or CVSS, the origin is picked in a fixed order (tool name, then text, then input file name), so it does not depend on the order of the inputs. A value taken from a finding that was itself merged before (for example a re-imported scanfuse SARIF export) keeps the origin recorded there. The detail report (Markdown, HTML, and PDF) shows the same information in a **Merge explanation** section, with one line per evidence entry naming its tool and input files.
+
+Fields that are empty or unknown (`input_file`, `input_files`, `merge`, `logical_locations`, `physical_location`) are left out.
+
+`scope` records what the run covered:
+
+* `scanner_families`: input formats (parser names such as `nmap` or `sarif`) of the files that were read, also when they had no findings.
+* `host_filter` and `min_severity`: the `--host` value (lower case) and `--min-severity` level, or `null`.
+* `config_fingerprint`: SHA-256 of the validated `ignore_titles`, `overrides`, and `exclusions` as canonical JSON (sorted keys, no spaces). The value above is the fingerprint of an empty configuration. Template, output, and CSV options do not change findings and are not included.
+
+`baseline_comparison` is `null` without `--baseline`. With it, it holds `scope` (`same`, `different`, or `unknown`), `differences` (the `scope` fields that differ), `baseline_scope`, and a `note` that the console, Markdown, HTML, PDF, and `report.csv.status.json` show as well. Reports from scanfuse 1.2 and earlier have no `tool_version`, `scope`, or `baseline_comparison`. These fields, like the other fields added in 1.3.0, are additive, so `schema_version` stays 2: scripts that read version 2 keep working and can ignore fields they do not know.
 
 ### CSV (`report.csv`)
 
@@ -164,11 +235,13 @@ When opening `--csv-excel` files in Microsoft Excel via **Data > From Text/CSV**
 
 ### SARIF (`report.sarif`)
 
-Exports SARIF 2.1.0 with one rule per finding, encoding affected hosts as `logicalLocations` (`kind: "resource"`) and full observations in result `properties`. Because network and URL findings lack source file `physicalLocation` entries, this output targets SARIF viewers and aggregators rather than GitHub code scanning upload.
+Exports SARIF 2.1.0 with one rule per finding and full observations (including `logical_locations` and `physical_location`) in result `properties`, so a re-import gives back the same findings.
+
+Result `locations` list file locations first: each observation with a file location becomes a `physicalLocation` with `artifactLocation.uri`, `uriBaseId` when the input had one, and a `region` with `startLine`, `startColumn`, `endLine`, and `endColumn` as far as the scanner reported them. The logical locations of that observation (function, class) sit in the same location entry. scanfuse records file locations from SARIF (non-HTTP artifact URIs), Semgrep (path, start and end line and column), and Trivy misconfigurations and secrets (`Target` with `StartLine` and `EndLine`). Base URIs from the input's `originalUriBaseIds` are written to the run's `originalUriBaseIds`; when two inputs use the same base id for different base URIs, the second one is renamed (for example `SRCROOT_2`). Affected hosts follow as `logicalLocations` (`kind: "resource"`). Network and URL findings (hosts, ports, URLs) have no file, so they only get these logical locations and are never turned into file paths. GitHub code scanning can show the file and line of findings with a `physicalLocation`; it needs file URIs relative to the repository root, or a `uriBaseId` it can resolve.
 
 ### PDF (`report.pdf`)
 
-Generates a paged PDF report with severity summary counts, import error notices, per-finding pages with hosts, tags, source summaries, and evidence capped at 12,000 characters per item. Uses installed system Unicode fonts (Arial/Segoe UI on Windows, DejaVu/FreeSans/Liberation on Linux, Arial on macOS), falling back to Latin-1 replacement (`?`) when no Unicode font is present.
+A paged PDF report with severity summary counts, import error notices, per-finding pages with hosts, tags, source summaries, and evidence capped at 12,000 characters per item. It uses installed system Unicode fonts (Arial/Segoe UI on Windows, DejaVu/FreeSans/Liberation on Linux, Arial on macOS), falling back to Latin-1 replacement (`?`) when no Unicode font is present.
 
 ## Configuration (`.scanfuse.yaml`)
 
@@ -202,7 +275,7 @@ exclusions:
 
 ## Retest baseline comparison (`--baseline`)
 
-Generate a JSON report on the initial test and pass it to `--baseline` during the retest using the same scope and filters:
+Generate a JSON report on the initial test and pass it to `--baseline` during the retest. Use the same scanners, `--host`, `--min-severity`, and configuration:
 
 ```bash
 scanfuse initial.xml --format-out json -o initial
@@ -212,6 +285,22 @@ scanfuse retest.xml --baseline initial/report.json -o retest
 * Active findings matching an entry in the baseline are marked `unchanged`; new ones are marked `new`.
 * Baseline findings absent from a **complete** retest are marked `resolved` (and filtered through current `--host`, configuration, and `--min-severity` settings). Incomplete retest runs never mark findings resolved.
 * Comparison uses the merge identity (without host names), so a finding remains `unchanged` if its IP/host label changes while title, IDs, port, and places match.
+* Line and column ranges count only when both reports recorded them. Reports from earlier scanfuse versions have no columns for Semgrep and SARIF findings, so a finding whose only change is the added range stays `unchanged`. If such an old baseline merged two hits on one line into one finding, both hits of the retest are `unchanged`. Between two reports that both have ranges, a hit in another column of the same line is `new`, and the old one is `resolved`.
+* SARIF logical names next to a file or URL location (`src/a.py:5 [pkg.mod.handler]`) count the same way: only when both findings have them. A baseline from a scanfuse version that wrote only `src/a.py:5` keeps such a finding `unchanged`, also when the retest has several functions on that line. Between two reports that both have logical names, a result in another function is `new`, and the old one is `resolved`.
+
+SARIF results can carry their own `baselineState`. scanfuse maps `new` to `new`, `unchanged` and `updated` to `unchanged`, and `absent` to `resolved`; results with an `absent` state are never active findings. How these states combine with `--baseline`:
+
+* **Without `--baseline`:** active results keep the status from their `baselineState`, and the `absent` results form the `resolved` list (after `--host`, deduplication, configuration, and `--min-severity`). This also holds for an incomplete run.
+* **With `--baseline`:** the baseline comparison takes precedence. Every active result gets `unchanged`, `new`, or no status from the comparison, whatever its `baselineState` says. The `absent` results are dropped: they are neither active findings nor `resolved`. The `resolved` list holds only baseline findings that no active finding matches, so an `absent` result that is in the baseline is `resolved` because it is missing from the active findings, and an `absent` result that is not in the baseline appears nowhere. An incomplete retest, or a baseline that cannot be read, gives an empty `resolved` list.
+
+scanfuse compares the `scope` stored in the baseline with the scope of the retest (scanner families, `--host`, `--min-severity`, and configuration fingerprint; the scanfuse version is not compared):
+
+* **Same scope:** statuses work as described above.
+* **Different scope:** scanfuse prints a warning, sets `baseline_comparison.scope` to `different`, and shows the mismatch in the Markdown, HTML, PDF, and CSV status outputs. It then compares only inside the scope both runs share, so a finding never becomes `new` or `resolved` just because the filters, scanners, or configuration changed:
+  * A matching finding stays `unchanged`.
+  * An unmatched finding is `new` only if the baseline would have reported it: same configuration fingerprint, no scanner family the baseline lacked, and inside the baseline's `--host` and `--min-severity`. Otherwise it gets no status (`null` in JSON).
+  * Baseline findings are `resolved` only with the same configuration fingerprint and if the retest read every scanner family of the baseline. The current `--host` and `--min-severity` apply as usual. Otherwise no finding is marked resolved.
+* **Baseline without `scope`** (written by scanfuse 1.2 or earlier): it is still accepted. It does not record its scope, so scanfuse prints a "scope unknown" note, sets `baseline_comparison.scope` to `unknown`, and compares as before. Make sure both runs used the same scope.
 
 ## Development and building
 
@@ -242,13 +331,41 @@ $env:SCANFUSE_EXE = (Resolve-Path .\dist\scanfuse.exe).Path
 uv run pytest tests/test_packaged_cli.py
 ```
 
-Check throughput on synthetic workloads with `uv run python tools/large_check.py 100000`. Note that standalone Linux binaries link dynamically against the build host's glibc; build on the oldest target base OS you support.
+Check throughput on synthetic workloads with `uv run python tools/large_check.py 100000`. Standalone Linux binaries link dynamically against the build host's glibc; build on the oldest target base OS you support.
+
+Run the acceptance scenarios (the 1.3.0 fixes S01 to S13, the incomplete-run banner and CSV status file, and the whole reference corpus against `tests/golden`) against any build. The script prints a transcript of every command, exit code and check and exits with code 1 if one fails:
+
+```bash
+uv run python scripts/acceptance.py                       # scanfuse on PATH
+uv run python scripts/acceptance.py dist/scanfuse --log acceptance.log
+```
+
+### Performance
+
+`scripts/benchmark.py` writes synthetic Nuclei files with 1,000 and 10,000 findings (half of them merge into the other half), runs the scanfuse command line on them end to end with JSON and CSV output, checks the finding counts, and prints the wall time and the peak memory (maximum resident set size) of each scanfuse process:
+
+```bash
+uv run python scripts/benchmark.py                        # 1,000 and 10,000 findings, JSON and CSV
+uv run python scripts/benchmark.py --large                # also 100,000 findings
+uv run python scripts/benchmark.py --formats json,csv,markdown,sarif,pdf
+uv run python scripts/benchmark.py --scanfuse dist/scanfuse   # a standalone build
+```
+
+It exits with code 1 when a run of up to 10,000 findings takes longer than `--max-seconds` (default 9) or uses more than `--max-mb` MiB (default 760); both defaults are about three times the values below. Runs with 100,000 findings are only checked against limits you pass. Peak memory is not available on Windows.
+
+Measured on 2026-12-02 on a Linux VM with 2 vCPUs (Intel Xeon, 2.30 GHz) and 8 GB RAM, Python 3.13, while another CPU-heavy job was running, so the times are noisy:
+
+| Findings (merged) | JSON | CSV | Markdown and HTML | SARIF |
+|---|---|---|---|---|
+| 1,000 (500) | 0.4 s, 62 MiB | 0.4 s, 58 MiB | | |
+| 10,000 (5,000) | 2.8 s, 253 MiB | 2.7 s, 214 MiB | 12.6 s, 277 MiB | 3.2 s, 274 MiB |
+| 100,000 (50,000) | 39.9 s, 2,243 MiB | 40.0 s, 1,765 MiB | 151.7 s, 2,351 MiB | 46.8 s, 2,444 MiB |
 
 ## Limits and security posture
 
 * **Untrusted inputs:** XML parsers use `defusedxml` (blocking external entities and entity expansion without resolving external DTDs). Scalar report fields are Markdown-escaped, HTML fragments pass through `nh3`, and evidence sits in dynamic backtick fences. Scanner `http`/`https` links inside descriptions and references remain clickable.
 * **PDF scale:** Rendering large PDFs is CPU-bound in `fpdf2`; use Markdown, JSON, or CSV for scans with thousands of findings.
-* **CI scope:** Release builds run tests on Ubuntu 22.04 (`x86_64`), Windows (`x86_64`), and macOS (`arm64`) plus Chromium browser checks for `report.html`. Excel Power Query tests run when Windows Excel is present.
+* **CI scope:** The test suite runs on Python 3.12, 3.13, and 3.14 on Linux, Windows, and macOS. Release builds run tests on Ubuntu 22.04 (`x86_64`), Windows (`x86_64`), and macOS (`arm64`) plus Chromium browser checks for `report.html`. Excel Power Query tests run when Windows Excel is present.
 
 ## Contributing and License
 

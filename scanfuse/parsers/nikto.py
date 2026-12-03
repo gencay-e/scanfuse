@@ -1,32 +1,45 @@
 import csv
 import io
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from defusedxml import ElementTree as ET
 
 from scanfuse.models import Evidence, Finding, Host, Observation, host_key
-from scanfuse.parsers.base import BaseParser, PartialImportError, clean_ids, extract_urls
+from scanfuse.parsers.base import (
+    BaseParser,
+    PartialImportError,
+    clean_ids,
+    decode_scan_text,
+    extract_urls,
+)
+
+# Nikto 2.1.5 writes IP and port as one broken CSV field, "192.0.2.1SCALAR(0x56321acc4790)"8081",
+# which the csv module reads as '192.0.2.1SCALAR(0x56321acc4790)8081"'.
+_SCALAR_FIELD = re.compile(r'(?P<ip>[^\s",]+)SCALAR\(0x[0-9a-fA-F]+\)(?P<port>[0-9]{1,5})"')
+
+# Start of a JSON report: an object, or a list of objects, lists or strings (or an empty list).
+# A CSV row can start with "[" only for a bracketed IPv6 address such as [2001:db8::1].
+_JSON_START = re.compile(r'\{|\[\s*(?:[\[{"\]]|$)')
+
+
+def split_scalar_field(cell: str) -> tuple[str, str] | None:
+    """IP and port from the broken Nikto 2.1.5 field, or None if the cell is not that field."""
+    match = _SCALAR_FIELD.fullmatch(cell)
+    if match is None or not 0 < int(match["port"]) < 65536:
+        return None
+    return match["ip"], match["port"]
 
 
 class NiktoParser(BaseParser):
     def parse(self, file_path: str) -> list[Finding]:
         path = Path(file_path)
-        raw = path.read_bytes()
-        if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-            try:
-                text = raw.decode("utf-16")
-            except UnicodeDecodeError as exc:
-                raise ValueError(f"Invalid Nikto text in {file_path}: {exc}") from exc
-        else:
-            try:
-                text = raw.decode("utf-8-sig")
-            except UnicodeDecodeError:
-                try:
-                    text = raw.decode("utf-16")
-                except UnicodeDecodeError:
-                    text = raw.decode("latin-1", errors="replace")
+        try:
+            text = decode_scan_text(path.read_bytes())
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Invalid Nikto text in {file_path}: {exc}") from exc
         stripped = text.lstrip()
         if stripped.startswith("<"):
             return self._xml(text)
@@ -34,7 +47,10 @@ class NiktoParser(BaseParser):
             data = json.loads(text)
         except RecursionError as exc:
             raise ValueError("Nikto JSON nesting is too deep") from exc
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
+            # A broken JSON report must not be read as CSV: that hides the error or makes up a finding.
+            if _JSON_START.match(stripped):
+                raise ValueError(f"Invalid Nikto JSON: {exc}") from exc
             return self._csv(text)
 
         findings: list[Finding] = []
@@ -198,14 +214,18 @@ class NiktoParser(BaseParser):
                     continue
                 if len(row) == 1 and row[0].lower().startswith("nikto - v"):
                     continue
+                recovered = split_scalar_field(row[1]) if len(row) == 6 else None
+                if recovered is not None:
+                    row = [row[0], *recovered, *row[2:]]
                 if len(row) == 7:
+                    # The banner row (server banner, no ID, method or URI) is not a finding.
+                    if (row[0].strip() or row[1].strip()) and not any(cell.strip() for cell in row[3:6]):
+                        continue
                     if row[6]:
                         findings.append(self._finding({
                             "targethostname": row[0], "ip": row[1], "port": row[2],
                             "id": row[3], "references": row[3], "method": row[4], "uri": row[5], "msg": row[6],
                         }))
-                    elif (row[0].strip() or row[1].strip()) and not any(cell.strip() for cell in row[3:6]):
-                        continue
                     else:
                         parse_errors.append(f"Invalid Nikto CSV row {line_no}")
                 else:

@@ -33,12 +33,16 @@ Update github.com/open-policy-agent/opa from 0.60.0 to 0.68.0.
 ## Evidence
 ### target
 
+Source: trivy; Hosts: local (filesystem)
+
 ```
 go.mod
 ```
 
 
 ### package
+
+Source: trivy; Hosts: local (filesystem)
 
 ```
 Package: github.com/open-policy-agent/opa

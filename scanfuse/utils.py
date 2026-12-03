@@ -1,6 +1,19 @@
 import re
 
-from scanfuse.models import Evidence, Finding, Host, Observation, SourceRecord, host_key
+from scanfuse.models import (
+    CvssOrigin,
+    Evidence,
+    Finding,
+    Host,
+    MergeExplanation,
+    MergeKey,
+    MergeOrigin,
+    Observation,
+    SeverityOrigin,
+    SourceRecord,
+    host_key,
+    location_label,
+)
 
 # Names that must not be used as a file name on Windows, plus the files scanfuse writes itself.
 RESERVED_SLUGS = frozenset(
@@ -17,6 +30,27 @@ _GLOBAL_ID = re.compile(r"^(CVE-\d{4}-\d{4,}|GHSA(-[0-9a-z]{4}){3})$", re.IGNORE
 
 
 MAX_SLUG = 100
+
+_CVSS_V3_V4 = re.compile(r"CVSS:(4\.0|3\.\d)/", re.IGNORECASE)
+_CVSS_V2 = re.compile(r"\(?(?:CVSS2#)?AV:[LAN]/AC:[HML]/Au:[MSN]/", re.IGNORECASE)
+_CVSS_RANK = {"4": 3, "3": 2, "2": 1}
+
+
+def cvss_version(vector: str | None) -> str | None:
+    """CVSS version of a vector: '4.0', '3.1', '3.0' or '2.0', or None when it cannot be told.
+    v3 and v4 vectors start with 'CVSS:3.x/' or 'CVSS:4.0/'; v2 vectors have no version prefix
+    (sometimes 'CVSS2#') and use the 'Au:' metric."""
+    text = (vector or "").strip()
+    match = _CVSS_V3_V4.match(text)
+    if match:
+        return match.group(1)
+    return "2.0" if _CVSS_V2.match(text) else None
+
+
+def cvss_rank(vector: str | None) -> int:
+    """v4.0 > v3 > v2 > unknown version (including a score without a vector)."""
+    version = cvss_version(vector)
+    return _CVSS_RANK[version[0]] if version else 0
 
 
 def has_surrogates(value: object) -> bool:
@@ -76,11 +110,16 @@ def _nonlocal_ids(f: Finding) -> frozenset[str]:
 
 
 _Place = frozenset[tuple[str | None, str | None]]
-_Identity = tuple[str, frozenset[str], frozenset[str], str | None, _Place]
+_Regions = frozenset[tuple[str | None, str | None, tuple[int | None, ...]]]
+_Identity = tuple[str, frozenset[str], frozenset[str], str | None, _Place, _Regions]
 
 
-def _identity(f: Finding) -> _Identity:
-    return (f.title.strip().casefold(), _global_ids(f), _nonlocal_ids(f), f.port, f.places())
+def _identity(f: Finding, regions: bool = True, logical: bool = True) -> _Identity:
+    """The merge identity. Without `regions`, line and column ranges of file locations are left
+    out; without `logical`, the SARIF logical names in brackets after a location are. The
+    baseline comparison uses this for reports that recorded neither."""
+    return (f.title.strip().casefold(), _global_ids(f), _nonlocal_ids(f), f.port, f.places(logical),
+            f.regions(logical) if regions else frozenset())
 
 
 def with_host_observations(f: Finding) -> Finding:
@@ -92,6 +131,17 @@ def with_host_observations(f: Finding) -> Finding:
         return f
     extra = [Observation(host=key, source_tool=f.source_tool) for key in dict.fromkeys(missing)]
     return f.model_copy(update={"observations": [*f.observations, *extra]})
+
+
+def mark_input(findings: list[Finding], input_file: str) -> list[Finding]:
+    """Record the input file a finding and its evidence were read from (in place)."""
+    for finding in findings:
+        if finding.input_file is None and not finding.sources and finding.merge is None:
+            finding.input_file = input_file
+        for ev in finding.evidence:
+            if not ev.input_files:
+                ev.input_files = [input_file]
+    return findings
 
 
 _LocalIdSignature = tuple[tuple[str, tuple[str, ...]], ...]
@@ -122,7 +172,7 @@ def _record(f: Finding) -> SourceRecord:
         cvss_score=f.cvss_score, cvss_vector=f.cvss_vector, description=f.description,
         remediation=f.remediation, identifiers=list(f.identifiers), port=f.port,
         hosts=[h.model_copy() for h in f.hosts], references=list(f.references),
-        tags=list(f.tags), cvss_merge_conflict=f.cvss_merge_conflict,
+        tags=list(f.tags), cvss_merge_conflict=f.cvss_merge_conflict, input_file=f.input_file,
     )
 
 
@@ -256,11 +306,13 @@ def _merge_group(originals: list[Finding]) -> Finding:
             ev_hosts = ev.hosts or ([only_host] if only_host else [])
             known_ev = evidence_index.get((ev.type, ev.data, ev.code))
             tool = ev.source or f.source_tool
+            inputs = ev.input_files or ([f.input_file] if f.input_file else [])
             if known_ev is None:
-                tagged = ev.model_copy(update={"source": tool, "hosts": list(ev_hosts)})
+                tagged = ev.model_copy(update={"source": tool, "hosts": list(ev_hosts), "input_files": list(inputs)})
                 evidence_index[(ev.type, ev.data, ev.code)] = tagged
                 base.evidence.append(tagged)
             else:
+                known_ev.input_files = list(dict.fromkeys([*known_ev.input_files, *inputs]))
                 # Same evidence from another tool or host: keep one copy and list every tool and host.
                 tools_seen = (known_ev.source or "").split(", ")
                 if tool not in tools_seen:
@@ -275,26 +327,40 @@ def _merge_group(originals: list[Finding]) -> Finding:
                 identifiers.append(ident)
     base.identifiers = identifiers
     unique_obs = {
-        (o.host, o.method, o.location, o.source_tool): o for f in originals for o in f.observations
+        (o.host, o.method, o.location, o.source_tool,
+         o.physical_location.model_dump_json() if o.physical_location else None): o
+        for f in originals for o in f.observations
     }
     base.observations = [o.model_copy() for o in unique_obs.values()]
     base.references = list(dict.fromkeys(url for f in originals for url in f.references))
 
-    # Summary values: highest severity, highest CVSS score with its own vector.
-    base.severity = max((f.severity for f in originals), key=lambda s: SEVERITY_ORDER.get(s, 0))
+    # Summary values: highest severity, highest CVSS score with its own vector. Ties are broken
+    # in a stable order that ends with the input file, so the origin named in `merge` does not
+    # depend on the order of the input files or records.
     summary_order = sorted(originals, key=lambda f: (
-        f.source_tool, f.description, f.remediation or "", f.cvss_vector or "",
+        f.source_tool, f.description, f.remediation or "", f.cvss_vector or "", f.input_file or "",
     ))
+    severity_from = max(summary_order, key=lambda f: SEVERITY_ORDER.get(f.severity, 0))
+    base.severity = severity_from.severity
+    cvss_from: Finding | None = None
+    # The newest CVSS version wins (v4.0 > v3 > v2 > unknown), then the highest score. Score and
+    # vector always come from the same finding.
     scored = [f for f in summary_order if f.cvss_score is not None]
     if scored:
-        best_score = max(f.cvss_score for f in scored if f.cvss_score is not None)
-        best = next((f for f in scored if f.cvss_score == best_score and f.cvss_vector),
-                    next(f for f in scored if f.cvss_score == best_score))
+        def precedence(f: Finding) -> tuple[int, float]:
+            return cvss_rank(f.cvss_vector), f.cvss_score or 0.0
+
+        top = max(precedence(f) for f in scored)
+        best = next((f for f in scored if precedence(f) == top and f.cvss_vector),
+                    next(f for f in scored if precedence(f) == top))
         base.cvss_score = best.cvss_score
         base.cvss_vector = best.cvss_vector
+        cvss_from = best
     else:
         base.cvss_score = None
-        base.cvss_vector = next((f.cvss_vector for f in summary_order if f.cvss_vector), None)
+        with_vector = [f for f in summary_order if f.cvss_vector]
+        cvss_from = max(with_vector, key=lambda f: cvss_rank(f.cvss_vector)) if with_vector else None
+        base.cvss_vector = cvss_from.cvss_vector if cvss_from else None
 
     # Mark CVSS vector conflict if merged findings had different base metrics.
     _CVSS_BASE_KEYS = frozenset({'AV', 'AC', 'PR', 'UI', 'S', 'C', 'I', 'A'})
@@ -319,4 +385,43 @@ def _merge_group(originals: list[Finding]) -> Finding:
     # Stable summary selection; every original text stays in `sources`.
     base.description = next((f.description for f in summary_order if f.description), base.description)
     base.remediation = next((f.remediation for f in summary_order if f.remediation), None)
+    base.input_file = None
+    base.merge = _explanation(base, unique_sources, severity_from, cvss_from)
     return base
+
+
+def _origin(f: Finding) -> MergeOrigin:
+    return MergeOrigin(source_tool=f.source_tool, input_file=f.input_file)
+
+
+def _explanation(merged: Finding, sources: list[SourceRecord], severity_from: Finding,
+                 cvss_from: Finding | None) -> MergeExplanation:
+    """Name the merge identity and the merged report that severity and CVSS come from. A value
+    taken from a finding that was itself merged keeps the origin that finding recorded."""
+    if severity_from.merge is not None and severity_from.merge.severity.value == severity_from.severity:
+        severity = severity_from.merge.severity
+    else:
+        severity = SeverityOrigin(value=severity_from.severity, **_origin(severity_from).model_dump())
+    cvss = None
+    if cvss_from is not None:
+        earlier = cvss_from.merge.cvss if cvss_from.merge is not None else None
+        if earlier is not None and (earlier.score, earlier.vector) == (cvss_from.cvss_score, cvss_from.cvss_vector):
+            cvss = earlier
+        else:
+            cvss = CvssOrigin(score=cvss_from.cvss_score, vector=cvss_from.cvss_vector,
+                              version=cvss_version(cvss_from.cvss_vector), **_origin(cvss_from).model_dump())
+    identifiers: dict[str, str] = {}
+    for ident in merged.identifiers:
+        if ":" not in ident:
+            identifiers.setdefault(ident.casefold(), ident)
+    key = MergeKey(
+        title=merged.title.strip().casefold(),
+        identifiers=sorted(identifiers.values(), key=str.casefold),
+        port=merged.port,
+        places=sorted(location_label(method, location) for method, location in merged.places()),
+    )
+    return MergeExplanation(
+        key=key,
+        merged=[MergeOrigin(source_tool=rec.source_tool, input_file=rec.input_file) for rec in sources],
+        severity=severity.model_copy(), cvss=cvss.model_copy() if cvss else None,
+    )

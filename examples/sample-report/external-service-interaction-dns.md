@@ -52,12 +52,16 @@ If the ability to trigger arbitrary external service interactions is not intende
 ## Evidence
 ### path
 
+Source: burp; Hosts: 127.0.0.1
+
 ```
 /
 ```
 
 
 ### burp-details
+
+Source: burp; Hosts: 127.0.0.1
 
 ```
 Confidence: Certain

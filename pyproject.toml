@@ -22,6 +22,7 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Security",
 ]
 dependencies = [
@@ -55,13 +56,16 @@ dev = [
     "pyinstaller>=6.5.0",
     "playwright>=1.65.2",
     "pypdf>=7.1.0",
+    "jsonschema>=4.23",
 ]
 
 [tool.hatch.build.targets.sdist]
 include = [
     "/scanfuse",
+    "/schemas",
     "/tests",
     "/tools",
+    "/scripts",
     "/uv.lock",
     "/build.py",
     "/scanfuse.spec",
@@ -94,3 +98,26 @@ exclude = ["scratch", "build", "dist"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.mutmut]
+source_paths = ["scanfuse"]
+only_mutate = [
+    "scanfuse/parsers/*",
+    "scanfuse/engine.py",
+    "scanfuse/publish.py",
+    "scanfuse/html_report.py",
+    "scanfuse/reporters/markdown.py",
+    "scanfuse/reporters/json_report.py",
+    "scanfuse/reporters/csv_report.py",
+    "scanfuse/reporters/sarif.py",
+    "scanfuse/utils.py",
+]
+pytest_add_cli_args_test_selection = [
+    "tests",
+    "--ignore=tests/test_browser_runtime.py",
+    "--ignore=tests/test_spreadsheet_runtime.py",
+    "--ignore=tests/test_packaged_cli.py",
+    "--deselect=tests/test_data_integrity.py::test_large_exact_group_preserves_unique_hosts_and_evidence",
+    "--deselect=tests/test_data_integrity.py::test_large_nmap_xml_preserves_every_host_and_port",
+    "--deselect=tests/test_large_input.py::test_large_input_keeps_every_host_and_evidence",
+]

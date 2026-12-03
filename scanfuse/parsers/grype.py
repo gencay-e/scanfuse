@@ -1,4 +1,6 @@
 import json
+import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,69 @@ from scanfuse.parsers.base import (
     cve_ids,
     extract_urls,
 )
+
+_CVSS_PREFIX = re.compile(r"CVSS:([34])\.\d+/", re.IGNORECASE)
+_CVSS_VERSION = re.compile(r"\s*([234])(?:\.\d+)?\s*")
+
+
+def _cvss_major(version: object, vector: str | None, legacy_major: int | None) -> int:
+    """CVSS major version (4, 3 or 2) of one Grype CVSS entry, or 0 when it cannot be told.
+
+    Order: the entry's `version` field, the legacy `cvssV3`/`cvssV2` key, the vector prefix.
+    """
+    if isinstance(version, (str, int, float)) and not isinstance(version, bool):
+        match = _CVSS_VERSION.fullmatch(str(version))
+        if match:
+            return int(match.group(1))
+    if legacy_major is not None:
+        return legacy_major
+    if vector:
+        prefix = _CVSS_PREFIX.match(vector)
+        if prefix:
+            return int(prefix.group(1))
+        if re.search(r"(?:^|/)Au:", vector):
+            return 2
+    return 0
+
+
+def _select_grype_cvss(vulnerability: dict[str, Any]) -> tuple[float | None, str | None]:
+    """Pick one CVSS entry: highest version (4 > 3 > 2 > unknown), then highest valid score,
+    then report order. Score and vector always come from the same entry."""
+    candidates: list[tuple[int, float | None, str | None]] = []
+    for key, legacy_major in (("cvss", None), ("cvssData", None), ("cvssV3", 3), ("cvssV2", 2)):
+        raw_cvss = vulnerability.get(key)
+        if isinstance(raw_cvss, str) and raw_cvss.strip():
+            candidates.append((_cvss_major(None, raw_cvss.strip(), legacy_major), None, raw_cvss.strip()))
+            continue
+        for entry in raw_cvss if isinstance(raw_cvss, list) else [raw_cvss]:
+            if not isinstance(entry, dict):
+                continue
+            metrics = as_dict(entry.get("metrics"))
+            score = metrics.get("baseScore") if "baseScore" in metrics else entry.get("baseScore")
+            vector = entry.get("vector")
+            vector_str = vector.strip() if isinstance(vector, str) and vector.strip() else None
+            numeric_score: float | None = None
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
+                try:
+                    numeric_score = float(score)
+                except (ValueError, TypeError, OverflowError):
+                    numeric_score = None
+                if numeric_score is not None and not (math.isfinite(numeric_score) and 0.0 <= numeric_score <= 10.0):
+                    numeric_score = None
+            candidates.append((_cvss_major(entry.get("version"), vector_str, legacy_major), numeric_score, vector_str))
+
+    best: tuple[int, float, str | None] | None = None
+    for major, score_value, vector_value in candidates:
+        if score_value is not None and (best is None or (major, score_value) > (best[0], best[1])):
+            best = (major, score_value, vector_value)
+    if best is not None:
+        return best[1], best[2]
+    # No valid score: keep the vector of the highest version, first in report order.
+    vector_best: tuple[int, str] | None = None
+    for major, _, vector_value in candidates:
+        if vector_value is not None and (vector_best is None or major > vector_best[0]):
+            vector_best = (major, vector_value)
+    return None, vector_best[1] if vector_best else None
 
 
 class GrypeParser(BaseParser):
@@ -50,26 +115,7 @@ class GrypeParser(BaseParser):
             severity = severity_map.get(str(vulnerability.get("severity") or "UNKNOWN").upper(), "Info")
             description = str(vulnerability.get("description") or f"{vuln_id} affects {package}")
             cve_list = cve_ids(vuln_id)
-            cvss_val = vulnerability.get("cvss") or vulnerability.get("cvssData")
-            cvss_vector = None
-            cvss_score = None
-            if isinstance(cvss_val, list):
-                # Highest valid base score, with its own vector.
-                for entry in cvss_val:
-                    metrics = as_dict(entry).get("metrics")
-                    score = as_dict(metrics).get("baseScore")
-                    if isinstance(score, bool) or not isinstance(score, (int, float)):
-                        continue
-                    try:
-                        numeric_score = float(score)
-                    except (ValueError, TypeError, OverflowError):
-                        continue
-                    if 0.0 <= numeric_score <= 10.0 and (cvss_score is None or numeric_score > cvss_score):
-                        cvss_score = numeric_score
-                        vector = as_dict(entry).get("vector")
-                        cvss_vector = str(vector) if vector else None
-            elif isinstance(cvss_val, str):
-                cvss_vector = cvss_val
+            cvss_score, cvss_vector = _select_grype_cvss(vulnerability)
             fix_versions = as_dict(vulnerability.get("fix")).get("versions")
             remediation = str(fix_versions[0]) if isinstance(fix_versions, list) and fix_versions else None
             related = match.get("relatedVulnerabilities")
@@ -84,7 +130,7 @@ class GrypeParser(BaseParser):
                 evidence=[Evidence(type="package", data=f"{package} {pkg_version or ''}".strip())],
                 source_tool="grype",
                 identifiers=clean_ids(vuln_id, cve_list, related_ids),
-                references=extract_urls(vulnerability.get("urls")),
+                references=extract_urls(vulnerability.get("urls"), vulnerability.get("links")),
                 cvss_vector=cvss_vector,
                 cvss_score=cvss_score,
             ))

@@ -1,0 +1,24 @@
+{
+  "sample": "public/burpvulns_v2_1_02.xml",
+  "format": "burp",
+  "generator": "Burp Suite 2.1.02 (issues@burpVersion)",
+  "finding_count": 17,
+  "merged_count": 15,
+  "findings": [
+    {"title": "Browser cross-site scripting filter misconfiguration", "severity": "Low", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["burp-type:134217728"], "locations": ["/"]},
+    {"title": "Cacheable HTTPS response", "severity": "Info", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["CWE-524", "CWE-525", "burp-type:7340288"], "locations": ["/"]},
+    {"title": "Content Sniffing not disabled", "severity": "Low", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["burp-type:134217728"], "locations": ["/"]},
+    {"title": "External service interaction (DNS)", "severity": "High", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["CWE-406", "CWE-918", "burp-type:3146240"], "locations": ["/"]},
+    {"title": "Frameable response (potential Clickjacking)", "severity": "Info", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["CWE-693", "burp-type:5245344"], "locations": ["/"]},
+    {"title": "SSL certificate", "severity": "Medium", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["CWE-295", "CWE-326", "CWE-327", "burp-type:16777472"], "locations": ["/"]},
+    {"title": "Software Version Numbers Revealed", "severity": "Low", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["burp-type:134217728"], "locations": ["/"]},
+    {"title": "Strict Transport Security Misconfiguration", "severity": "Medium", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["burp-type:134217728"], "locations": ["/"]},
+    {"title": "Strict transport security not enforced", "severity": "Low", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["CWE-523", "burp-type:16777984"], "locations": ["/"]},
+    {"title": "[SSL Scanner] BREACH", "severity": "Medium", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["burp-type:134217728"], "locations": ["/"]},
+    {"title": "[SSL Scanner] LUCKY13", "severity": "Low", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["burp-type:134217728"], "locations": ["/"]},
+    {"title": "[SSL Scanner] Offer SSLv3", "severity": "High", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["burp-type:134217728"], "locations": ["/"]},
+    {"title": "[SSL Scanner] POODLE (SSLv3)", "severity": "High", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["burp-type:134217728"], "locations": ["/"]},
+    {"title": "[SSL Scanner] Supported Cipher Suites", "severity": "Info", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["burp-type:134217728"], "locations": ["/"]},
+    {"title": "[Vulners] Software detected", "severity": "Info", "hosts": [{"ip": "127.0.0.1", "hostname": "127.0.0.1"}], "port": "443/tcp", "identifiers": ["burp-type:134217728"], "locations": ["/"]}
+  ]
+}

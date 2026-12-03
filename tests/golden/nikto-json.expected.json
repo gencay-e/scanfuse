@@ -1,0 +1,10 @@
+{
+  "sample": "public/extended/nikto.json",
+  "format": "nikto",
+  "generator": "Nikto, version not in file",
+  "finding_count": 1,
+  "merged_count": 1,
+  "findings": [
+    {"title": "Retrieved via header: 1.1 vegur", "severity": "Info", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "443/tcp", "identifiers": ["999986"], "locations": ["GET /"]}
+  ]
+}

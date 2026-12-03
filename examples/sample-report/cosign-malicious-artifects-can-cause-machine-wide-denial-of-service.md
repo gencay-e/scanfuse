@@ -34,12 +34,16 @@ Update github.com/sigstore/cosign/v2 from 2.2.2 to 2.2.4.
 ## Evidence
 ### target
 
+Source: trivy; Hosts: local (filesystem)
+
 ```
 go.mod
 ```
 
 
 ### package
+
+Source: trivy; Hosts: local (filesystem)
 
 ```
 Package: github.com/sigstore/cosign/v2

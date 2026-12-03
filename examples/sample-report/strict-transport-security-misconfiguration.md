@@ -38,12 +38,16 @@ The parameter max-age gives the time frame for requirement of HTTPS in seconds a
 ## Evidence
 ### path
 
+Source: burp; Hosts: 127.0.0.1
+
 ```
 /
 ```
 
 
 ### burp-details
+
+Source: burp; Hosts: 127.0.0.1
 
 ```
 Confidence: Certain

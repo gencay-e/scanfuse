@@ -1,0 +1,10 @@
+{
+  "sample": "public/extended/grype.json",
+  "format": "grype",
+  "generator": "Grype, version not in file (no 'descriptor'; old layout with cvssV2 object)",
+  "finding_count": 1,
+  "merged_count": 1,
+  "findings": [
+    {"title": "CVE-2019-13115 in libssh2-1", "severity": "Medium", "hosts": [{"ip": "local", "hostname": "example-image"}], "identifiers": ["CVE-2019-13115"], "cvss_score": 5.8, "cvss_vector": "AV:N/AC:M/Au:N/C:P/I:N/A:P"}
+  ]
+}

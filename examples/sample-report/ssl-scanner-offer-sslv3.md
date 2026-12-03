@@ -26,12 +26,16 @@ SSLv3 should never be enabled on production systems.
 ## Evidence
 ### path
 
+Source: burp; Hosts: 127.0.0.1
+
 ```
 /
 ```
 
 
 ### burp-details
+
+Source: burp; Hosts: 127.0.0.1
 
 ```
 Confidence: Certain

@@ -1,0 +1,11 @@
+{
+  "sample": "public/extended/testssl-flat.json",
+  "format": "testssl",
+  "generator": "testssl.sh, version not in file (origin path says v3.0)",
+  "finding_count": 2,
+  "merged_count": 2,
+  "findings": [
+    {"title": "cipherlist_3DES_IDEA", "severity": "High", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "443", "identifiers": ["CWE-310", "cipherlist_3DES_IDEA"]},
+    {"title": "cipherlist_AVERAGE", "severity": "Low", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "443", "identifiers": ["CWE-310", "cipherlist_AVERAGE"]}
+  ]
+}

@@ -60,6 +60,15 @@ This flaw exists because the RDP server stores a hardcoded RSA private key in th
 - Select the 'Allow connections only from computers running Remote Desktop with Network Level Authentication' setting if it is available.
 
 
+## Merge explanation
+- Rule: same title (ignoring case and surrounding space), same identifiers without a tool prefix (CVE, GHSA, CWE, ...), same port, same (method, location) places and file ranges, and no different ids of the same tool
+- Matched on: title "microsoft windows remote desktop protocol server man-in-the-middle weakness"; identifiers CVE-2005-1794; port 3389/tcp
+- Merged from: nessus (nessus\_v\_unknown\_two\_smallest\_hosts.nessus), nessus (nessus\_v\_unknown\_two\_smallest\_hosts.nessus)
+- Severity: Medium from nessus (nessus\_v\_unknown\_two\_smallest\_hosts.nessus)
+- CVSS: 5.1 CVSS2#AV:N/AC:H/Au:N/C:P/I:P/A:P (v2.0) from nessus (nessus\_v\_unknown\_two\_smallest\_hosts.nessus)
+- Evidence 1 (port-info): Source: nessus; Input: nessus\_v\_unknown\_two\_smallest\_hosts.nessus
+
+
 ## Hosts
 - 10.31.112.24 (qa3app04) - OS: Microsoft Windows Server 2008 R2 Standard Service Pack 1
 - 10.31.112.23 (qa3app03) - OS: Microsoft Windows Server 2008 R2 Standard Service Pack 1
@@ -67,6 +76,8 @@ This flaw exists because the RDP server stores a hardcoded RSA private key in th
 
 ## Evidence
 ### port-info (nessus)
+
+Source: nessus; Hosts: 10.31.112.24 (qa3app04), 10.31.112.23 (qa3app03)
 
 ```
 Port: 3389/tcp

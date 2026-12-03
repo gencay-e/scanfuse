@@ -73,7 +73,8 @@ def test_csv_preserves_quotes_multiline_evidence_and_zero_score(tmp_path):
         rows = list(csv.reader(stream))
     assert rows[1][0] == 'Title, "quoted"'
     assert rows[1][2] == "0.0"
-    assert rows[1][7] == 'response:\nLine 1\nLine 2, "quoted"'
+    # The evidence header names its tool and host; this finding has no host to attribute it to.
+    assert rows[1][7] == 'response (Source: nmap; Hosts: unknown):\nLine 1\nLine 2, "quoted"'
 
 
 def test_large_nmap_xml_preserves_every_host_and_port(tmp_path):

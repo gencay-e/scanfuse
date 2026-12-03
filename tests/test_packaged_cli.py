@@ -1,4 +1,8 @@
-"""Optional acceptance checks against a real Windows build (set SCANFUSE_EXE)."""
+"""Optional acceptance checks against a real Windows build (set SCANFUSE_EXE).
+
+The build reads every file of the reference corpus and is compared with the golden files in
+tests/golden, which were written from the raw scanner files (see tests/corpus.py).
+"""
 
 import csv
 import json
@@ -7,9 +11,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
-from scanfuse.engine import ScanfuseEngine
-from scanfuse.utils import deduplicate_findings
+from corpus import BUGS, FIXTURES, canonical, cases, load, project
 
 pytestmark = pytest.mark.skipif(not os.environ.get("SCANFUSE_EXE"), reason="SCANFUSE_EXE is not set")
 
@@ -27,23 +29,14 @@ def run_exe(tmp_path, args):
     return result
 
 
-@pytest.mark.parametrize("format_hint, filename", [
-    ("nmap", "dummy_nmap_clean.xml"), ("nuclei", "dummy_nuclei.json"),
-    ("zap", "dummy_zap.xml"), ("burp", "dummy_burp.xml"),
-    ("nessus", "dummy_nessus.xml"), ("trivy", "dummy_trivy.json"),
-    ("sarif", "public/extended/codeql.sarif"),
-    ("semgrep", "public/extended/semgrep.json"),
-    ("grype", "public/extended/grype.json"),
-    ("nikto", "public/extended/nikto.csv"),
-    ("testssl", "public/extended/testssl-pretty.json"),
-])
-def test_packaged_parsers_match_source(tmp_path, fixtures_dir, format_hint, filename):
-    source = fixtures_dir / filename
+@pytest.mark.parametrize("name", cases(BUGS))
+def test_packaged_build_matches_golden(tmp_path, name):
+    golden = load(name)
     output = tmp_path / "report"
-    expected = deduplicate_findings(ScanfuseEngine(str(output)).process_file(str(source), format_hint))
-    run_exe(tmp_path, [str(source), "--format", "auto", "--format-out", "json", "-o", str(output)])
+    run_exe(tmp_path, [str(FIXTURES / golden["sample"]), "--format", golden["format"],
+                       "--format-out", "json", "-o", str(output)])
     exported = json.loads((output / "report.json").read_text(encoding="utf-8"))["findings"]
-    assert exported == [finding.model_dump() for finding in expected]
+    assert canonical([project(finding) for finding in exported]) == canonical(golden["findings"])
 
 
 def test_packaged_html_contains_templates_and_sanitizer(tmp_path):

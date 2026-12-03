@@ -31,6 +31,8 @@ Disable directory browsing.  If this is required, make sure the listed files doe
 ## Evidence
 ### http-request
 
+Source: zap; Hosts: 10.2.100.1
+
 ```
 Request: http://10.2.100.1/demo/DirectoryIndexing/
 ```

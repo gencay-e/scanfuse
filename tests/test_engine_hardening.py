@@ -144,3 +144,55 @@ def test_unpaired_surrogates_in_input_fail_as_incomplete_import_without_crash(tm
     assert result.exception is None or isinstance(result.exception, SystemExit)
     assert "INCOMPLETE" in (out / "index.md").read_text(encoding="utf-8")
     assert (out / "valid.md").exists()
+
+
+@pytest.mark.parametrize("fmt", ["auto", "nuclei", "trivy", "sarif", "semgrep", "grype", "nikto", "testssl"])
+def test_deeply_nested_json_is_a_clean_input_error(tmp_path, fmt):
+    from typer.testing import CliRunner
+
+    from scanfuse.cli import app
+
+    source = tmp_path / "deep.json"
+    source.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+    result = CliRunner().invoke(app, [str(source), "-f", fmt, "-o", str(tmp_path / "out")])
+    assert result.exit_code == 1
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "JSON nesting is too deep" in " ".join(result.stdout.split())
+    assert "recursion" not in result.stdout
+    assert not (tmp_path / "out").exists()
+
+
+def test_detection_names_entity_declarations_instead_of_an_unknown_root(tmp_path):
+    path = tmp_path / "scan.xml"
+    path.write_text('<?xml version="1.0"?><!DOCTYPE nmaprun [<!ENTITY x "y">]><nmaprun>&x;</nmaprun>')
+    with pytest.raises(ValueError, match=r"entity or DTD declarations, which scanfuse does not process "
+                                         r"for safety \(EntitiesForbidden\)$"):
+        ScanfuseEngine._detect_format(str(path))
+
+
+@pytest.mark.parametrize("shift", [0, 1])
+def test_detection_of_a_large_file_cut_inside_a_utf8_character(tmp_path, shift):
+    # The probe reads the first 64 KiB; "é" (2 bytes) starts at its last byte when shift is 0.
+    head = '<?xml version="1.0"?><nmaprun><!-- '
+    path = tmp_path / "scan.xml"
+    path.write_text(head + "a" * (65535 - len(head) - shift) + "é -->" + "</nmaprun>", encoding="utf-8")
+    assert ScanfuseEngine._detect_format(str(path)) == "nmap"
+
+
+@pytest.mark.parametrize(("bad", "message"), [
+    (b"\xff", "Invalid JSON in scan.json: 'utf-8' codec can't decode byte 0xff"),
+    (b"\x00", "Invalid JSON in scan.json: Invalid control character at"),
+])
+def test_detection_leaves_bad_json_bytes_to_the_parser_of_the_format(tmp_path, monkeypatch, bad, message):
+    from typer.testing import CliRunner
+
+    from scanfuse.cli import app
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "scan.json").write_bytes(
+        b'{"SchemaVersion": 2, "Results": [{"Target": "t", "Vulnerabilities": '
+        b'[{"VulnerabilityID": "CVE-2024-1", "Title": "Bad' + bad + b'byte"}]}]}')
+    result = CliRunner().invoke(app, ["scan.json", "-o", "out"])
+    assert result.exit_code == 1
+    assert message in " ".join(result.stdout.split())
+    assert "Nuclei" not in result.stdout

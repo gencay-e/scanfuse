@@ -57,15 +57,24 @@ class NessusParser(BaseParser):
                             elif name == "operating-system":
                                 host_os = tag.text
 
-                    # ReportHost names are commonly DNS names when host-ip is absent.
-                    if not host_ips:
-                        report_name = (report_host.get("name") or "unknown").strip()
+                    # ReportHost names are commonly DNS names even when host-ip is present
+                    # without a separate host-fqdn tag. Keep a non-IP name as fallback FQDN.
+                    report_name = (report_host.get("name") or "").strip()
+                    if not host_fqdn and report_name and report_name.lower() != "unknown":
                         try:
                             ipaddress.ip_address(report_name)
-                            host_ips.append(report_name)
                         except ValueError:
+                            host_fqdn = report_name
+
+                    if not host_ips:
+                        if report_name:
+                            try:
+                                ipaddress.ip_address(report_name)
+                                host_ips.append(report_name)
+                            except ValueError:
+                                host_ips.append("unknown")
+                        else:
                             host_ips.append("unknown")
-                            host_fqdn = host_fqdn or report_name
 
                     hosts = [Host(ip=ip, hostname=host_fqdn, os=host_os) for ip in host_ips]
 

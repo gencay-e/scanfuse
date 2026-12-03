@@ -1,0 +1,11 @@
+{
+  "sample": "public/extended/nuclei.jsonl",
+  "format": "nuclei",
+  "generator": "Nuclei, version not in file (old v2 output keys templateID/matched)",
+  "finding_count": 2,
+  "merged_count": 2,
+  "findings": [
+    {"title": "OpenSSH 5.3 Detection", "severity": "Low", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "443/tcp"},
+    {"title": "nginx version detect", "severity": "Info", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "443/tcp"}
+  ]
+}

@@ -42,12 +42,16 @@ Update github.com/hashicorp/go-retryablehttp from 0.7.5 to 0.7.7.
 ## Evidence
 ### target
 
+Source: trivy; Hosts: local (filesystem)
+
 ```
 go.mod
 ```
 
 
 ### package
+
+Source: trivy; Hosts: local (filesystem)
 
 ```
 Package: github.com/hashicorp/go-retryablehttp

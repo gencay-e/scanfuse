@@ -31,12 +31,16 @@ Update github.com/cilium/cilium from 1.14.5 to 1.14.8, 1.15.2.
 ## Evidence
 ### target
 
+Source: trivy; Hosts: local (filesystem)
+
 ```
 go.mod
 ```
 
 
 ### package
+
+Source: trivy; Hosts: local (filesystem)
 
 ```
 Package: github.com/cilium/cilium

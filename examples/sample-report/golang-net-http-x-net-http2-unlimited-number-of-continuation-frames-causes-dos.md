@@ -62,12 +62,16 @@ Update golang.org/x/net from 0.22.0 to 0.23.0.
 ## Evidence
 ### target
 
+Source: trivy; Hosts: local (filesystem)
+
 ```
 go.mod
 ```
 
 
 ### package
+
+Source: trivy; Hosts: local (filesystem)
 
 ```
 Package: golang.org/x/net

@@ -59,6 +59,8 @@ Check the HTTP Referer header to see if the request originated from an expected 
 ## Evidence
 ### http-request
 
+Source: zap; Hosts: 10.2.100.1
+
 ```
 Request: http://10.2.100.1/demo/XPathInjection.php
 ```

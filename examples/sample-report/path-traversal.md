@@ -57,6 +57,8 @@ This may not be a feasible solution, and it only limits the impact to the operat
 ## Evidence
 ### http-request
 
+Source: zap; Hosts: 10.2.100.1
+
 ```
 Request: http://10.2.100.1/demo/PathTraversal.php?action=%5cWindows%5csystem.ini
 Parameter: action
@@ -65,6 +67,8 @@ Attack: null
 
 
 ### other-info
+
+Source: zap; Hosts: 10.2.100.1
 
 ```
 %5cWindows%5csystem.ini

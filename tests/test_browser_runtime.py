@@ -10,6 +10,14 @@ from playwright.sync_api import sync_playwright
 from scanfuse.engine import ScanfuseEngine
 from scanfuse.models import Evidence, Finding
 
+# Records every Content-Security-Policy violation of the page, from before its first script runs.
+_RECORD_CSP_VIOLATIONS = """
+window.cspViolations = [];
+document.addEventListener('securitypolicyviolation', event => {
+  window.cspViolations.push(event.violatedDirective + ' ' + event.blockedURI);
+});
+"""
+
 
 class _QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, format: str, *args: object) -> None:
@@ -46,9 +54,12 @@ def test_report_browser_controls_and_untrusted_input(tmp_path):
         browser = p.chromium.launch(executable_path=str(edge) if edge.exists() else None)
         try:
             page = browser.new_page()
+            page.add_init_script(_RECORD_CSP_VIOLATIONS)
             requests = []
             errors = []
+            console_errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
             page.on("request", lambda request: requests.append(request.url) if request.url.startswith(("http:", "https:")) else None)
             page.goto((tmp_path / "report.html").as_uri())
             assert page.locator(".finding-block").count() == 2
@@ -75,11 +86,24 @@ def test_report_browser_controls_and_untrusted_input(tmp_path):
             assert page.locator(".finding-block:visible").count() == 1
             assert requests == []
             assert errors == []
+            assert page.evaluate("window.cspViolations") == []
+            assert console_errors == []
+
+            # The policy is enforced and the check above sees violations: a script added later is blocked.
+            page.evaluate("""() => {
+              const script = document.createElement('script');
+              script.textContent = 'window.injected = 2';
+              document.body.appendChild(script);
+            }""")
+            page.wait_for_function("window.cspViolations.length > 0", timeout=5000)
+            assert page.evaluate("window.injected") is None
+            assert page.evaluate("window.cspViolations") == ["script-src-elem inline"]
 
             # file:// uses an opaque origin where Chromium is not required to persist localStorage across reloads.
             with _local_http_root(tmp_path) as base_url:
                 external_requests = []
                 http_page = browser.new_page()
+                http_page.add_init_script(_RECORD_CSP_VIOLATIONS)
                 http_page.on("pageerror", lambda error: errors.append(str(error)))
                 http_page.on(
                     "request",
@@ -99,5 +123,6 @@ def test_report_browser_controls_and_untrusted_input(tmp_path):
                 assert http_page.evaluate("localStorage.getItem('scanfuse.report.theme')") is None
                 assert external_requests == []
                 assert errors == []
+                assert http_page.evaluate("window.cspViolations") == []
         finally:
             browser.close()

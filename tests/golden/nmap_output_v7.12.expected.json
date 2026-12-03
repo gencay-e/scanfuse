@@ -1,0 +1,22 @@
+{
+  "sample": "public/nmap_output_v7.12.xml",
+  "format": "nmap",
+  "generator": "Nmap 7.12 (nmaprun@version)",
+  "finding_count": 13,
+  "merged_count": 13,
+  "findings": [
+    {"title": "Open Port: 110/tcp (pop3)", "severity": "Info", "hosts": [{"ip": "198.38.82.159", "hostname": "joaquinlp.me"}], "port": "110/tcp"},
+    {"title": "Open Port: 143/tcp (imap)", "severity": "Info", "hosts": [{"ip": "198.38.82.159", "hostname": "joaquinlp.me"}], "port": "143/tcp"},
+    {"title": "Open Port: 21/tcp (ftp)", "severity": "Info", "hosts": [{"ip": "198.38.82.159", "hostname": "joaquinlp.me"}], "port": "21/tcp"},
+    {"title": "Open Port: 25/tcp (smtp)", "severity": "Info", "hosts": [{"ip": "198.38.82.159", "hostname": "joaquinlp.me"}], "port": "25/tcp"},
+    {"title": "Open Port: 2525/tcp (ms-v-worlds)", "severity": "Info", "hosts": [{"ip": "198.38.82.159", "hostname": "joaquinlp.me"}], "port": "2525/tcp"},
+    {"title": "Open Port: 3306/tcp (mysql)", "severity": "Info", "hosts": [{"ip": "198.38.82.159", "hostname": "joaquinlp.me"}], "port": "3306/tcp"},
+    {"title": "Open Port: 443/tcp (https)", "severity": "Info", "hosts": [{"ip": "198.38.82.159", "hostname": "joaquinlp.me"}], "port": "443/tcp"},
+    {"title": "Open Port: 465/tcp (smtps)", "severity": "Info", "hosts": [{"ip": "198.38.82.159", "hostname": "joaquinlp.me"}], "port": "465/tcp"},
+    {"title": "Open Port: 53/tcp (domain)", "severity": "Info", "hosts": [{"ip": "198.38.82.159", "hostname": "joaquinlp.me"}], "port": "53/tcp"},
+    {"title": "Open Port: 587/tcp (submission)", "severity": "Info", "hosts": [{"ip": "198.38.82.159", "hostname": "joaquinlp.me"}], "port": "587/tcp"},
+    {"title": "Open Port: 80/tcp (http)", "severity": "Info", "hosts": [{"ip": "198.38.82.159", "hostname": "joaquinlp.me"}], "port": "80/tcp"},
+    {"title": "Open Port: 993/tcp (imaps)", "severity": "Info", "hosts": [{"ip": "198.38.82.159", "hostname": "joaquinlp.me"}], "port": "993/tcp"},
+    {"title": "Open Port: 995/tcp (pop3s)", "severity": "Info", "hosts": [{"ip": "198.38.82.159", "hostname": "joaquinlp.me"}], "port": "995/tcp"}
+  ]
+}

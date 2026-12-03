@@ -5,14 +5,14 @@ Complete. All inputs were read.
 
 
 ## Executive Summary
-Total Findings: 49
+Total Findings: 50
 
 ### Risk Matrix
 | Severity | Count |
 |----------|-------|
 | Critical | 1 |
 | High     | 16 |
-| Medium   | 32 |
+| Medium   | 33 |
 | Low      | 0 |
 | Info     | 0 |
 
@@ -51,6 +51,7 @@ Total Findings: 49
 - [Medium] [golang: net/http, x/net/http2: unlimited number of CONTINUATION frames causes DoS](golang-net-http-x-net-http2-unlimited-number-of-continuation-frames-causes-dos.md) (Source: trivy, 1 host)
 - [Medium] [jose-go: improper handling of highly compressed data](jose-go-improper-handling-of-highly-compressed-data.md) (Source: trivy, 1 host)
 - [Medium] [JWT token](jwt-token.md) (Source: trivy, 1 host)
+- [Medium] [JWT token](jwt-token-1.md) (Source: trivy, 1 host)
 - [Medium] [Kyverno resource with a deletionTimestamp may allow policy circumvention](kyverno-resource-with-a-deletiontimestamp-may-allow-policy-circumvention.md) (Source: trivy, 1 host)
 - [Medium] [kyverno seccomp control can be circumvented](kyverno-seccomp-control-can-be-circumvented.md) (Source: trivy, 1 host)
 - [Medium] [Kyverno vulnerable due to usage of insecure cipher](kyverno-vulnerable-due-to-usage-of-insecure-cipher.md) (Source: trivy, 1 host)

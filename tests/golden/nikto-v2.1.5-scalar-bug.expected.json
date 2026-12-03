@@ -1,0 +1,14 @@
+{
+  "sample": "public/extended/nikto-v2.1.5-scalar-bug.csv",
+  "format": "nikto",
+  "generator": "Nikto - v2.1.5/2.1.5 (CSV preamble line)",
+  "finding_count": 4,
+  "merged_count": 4,
+  "comment": "Nikto 2.1.5 writes the IP and port as one broken field (192.0.2.1SCALAR(0x...)\"8081), so data rows have 6 columns. Expected: the 4 messages on 192.0.2.1 port 8081 (port from the same rows and the banner row); the banner row (Apache/2.4.41, no message) is not a finding. scanfuse 1.2.3 rejects the 6-column rows and reports the banner as a finding: xfail.",
+  "findings": [
+    {"title": "\"robots.txt\" contains 1 entry which should be manually viewed.", "severity": "Info", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "8081/tcp", "identifiers": ["OSVDB-0"], "locations": ["GET /robots.txt"]},
+    {"title": "Cookie PHPSESSID created without the httponly flag", "severity": "Info", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "8081/tcp", "identifiers": ["OSVDB-0"], "locations": ["GET /"]},
+    {"title": "Retrieved x-powered-by header: PHP/7.4.3", "severity": "Info", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "8081/tcp", "identifiers": ["OSVDB-0"], "locations": ["GET /"]},
+    {"title": "The anti-clickjacking X-Frame-Options header is not present.", "severity": "Info", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "8081/tcp", "identifiers": ["OSVDB-0"], "locations": ["GET /"]}
+  ]
+}

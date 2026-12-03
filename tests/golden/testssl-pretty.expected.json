@@ -1,0 +1,11 @@
+{
+  "sample": "public/extended/testssl-pretty.json",
+  "format": "testssl",
+  "generator": "testssl.sh 3.0rc2 1b5b386 from 2018-11-12 (top-level 'version')",
+  "finding_count": 2,
+  "merged_count": 2,
+  "findings": [
+    {"title": "OCSP_stapling <cert#1>", "severity": "Low", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "443", "identifiers": ["OCSP_stapling <cert#1>"]},
+    {"title": "TLS_session_ticket", "severity": "Low", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "443", "identifiers": ["TLS_session_ticket"]}
+  ]
+}

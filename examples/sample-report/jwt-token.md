@@ -9,46 +9,26 @@
 ## Description
 Secret detected: jwt-token
 
-## Reported by
-
-
-### trivy
-
-**Severity**: Medium
-
-Secret detected: jwt-token
-
-
 ## Hosts
 - local (filesystem)
 
 
 ## Evidence
-### target (trivy)
+### target
+
+Source: trivy; Hosts: local (filesystem)
 
 ```
 frontend/src/app/app.guard.spec.ts
 ```
 
 
-### match (trivy)
+### match
+
+Source: trivy; Hosts: local (filesystem)
 
 ```
 Match: ocalStorage.setItem('token', '***********************************************************************************************************************************************************')
-```
-
-
-### target (trivy)
-
-```
-frontend/src/app/last-login-ip/last-login-ip.component.spec.ts
-```
-
-
-### match (trivy)
-
-```
-Match: ocalStorage.setItem('token', '*******************************************************************************************************************************')
 ```
 
 

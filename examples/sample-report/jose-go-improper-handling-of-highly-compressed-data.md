@@ -81,12 +81,25 @@ Package jose aims to provide an implementation of the Javascript Object Signing 
 **Remediation**: Update gopkg.in/go-jose/go-jose.v2 from 2.6.1 to 2.6.3.
 
 
+## Merge explanation
+- Rule: same title (ignoring case and surrounding space), same identifiers without a tool prefix (CVE, GHSA, CWE, ...), same port, same (method, location) places and file ranges, and no different ids of the same tool
+- Matched on: title "jose-go: improper handling of highly compressed data"; identifiers CVE-2024-28180, CWE-409
+- Merged from: trivy (k-client\_trivy-report.json), trivy (k-client\_trivy-report.json)
+- Severity: Medium from trivy (k-client\_trivy-report.json)
+- CVSS: 4.3 CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L (v3.1) from trivy (k-client\_trivy-report.json)
+- Evidence 1 (target): Source: trivy; Input: k-client\_trivy-report.json
+- Evidence 2 (package): Source: trivy; Input: k-client\_trivy-report.json
+- Evidence 3 (package): Source: trivy; Input: k-client\_trivy-report.json
+
+
 ## Hosts
 - local (filesystem)
 
 
 ## Evidence
 ### target (trivy)
+
+Source: trivy; Hosts: local (filesystem)
 
 ```
 go.mod
@@ -95,6 +108,8 @@ go.mod
 
 ### package (trivy)
 
+Source: trivy; Hosts: local (filesystem)
+
 ```
 Package: github.com/go-jose/go-jose/v3
 Installed: 3.0.1
@@ -102,6 +117,8 @@ Installed: 3.0.1
 
 
 ### package (trivy)
+
+Source: trivy; Hosts: local (filesystem)
 
 ```
 Package: gopkg.in/go-jose/go-jose.v2

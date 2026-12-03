@@ -1,18 +1,19 @@
 import json
 import re
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 from urllib.parse import urljoin, urlsplit
 
 from pydantic import ValidationError
 
-from scanfuse.models import Evidence, Finding, Host, Observation
+from scanfuse.models import Evidence, Finding, Host, LogicalLocation, Observation, PhysicalLocation
 from scanfuse.parsers.base import (
     BaseParser,
     PartialImportError,
     as_dict,
     clean_ids,
     extract_urls,
+    positive_int,
 )
 
 
@@ -48,23 +49,40 @@ class SarifParser(BaseParser):
                     elif inv.get("executionSuccessful") is False:
                         parse_errors.append("SARIF invocation did not complete (executionSuccessful=false)")
             source_tool = "sarif"
-            tool = run.get("tool") or {}
-            driver = tool.get("driver") if isinstance(tool, dict) else {}
-            raw_rules = driver.get("rules") if isinstance(driver, dict) else []
-            if isinstance(driver, dict) and driver.get("name"):
+            tool = as_dict(run.get("tool"))
+            driver = as_dict(tool.get("driver"))
+            if driver.get("name"):
                 source_tool = str(driver.get("name"))
-            if isinstance(driver, dict) and "rules" in driver and raw_rules is not None and not isinstance(raw_rules, list):
-                parse_errors.append("SARIF driver 'rules' must be a list")
-            rules = raw_rules if isinstance(raw_rules, list) else []
-            rule_map = {
-                str(rule.get("id")): rule
-                for rule in rules or []
-                if isinstance(rule, dict) and rule.get("id") is not None
-            }
+
+            def _component_rules(component: dict, label: str) -> tuple[list[dict], dict[str, dict]]:
+                raw_comp_rules = component.get("rules")
+                if "rules" in component and raw_comp_rules is not None and not isinstance(raw_comp_rules, list):
+                    parse_errors.append(f"SARIF {label} 'rules' must be a list")
+                comp_rules = [as_dict(r) for r in raw_comp_rules if isinstance(r, dict)] if isinstance(raw_comp_rules, list) else []
+                comp_map = {
+                    str(r.get("id")): r
+                    for r in comp_rules
+                    if r.get("id") is not None
+                }
+                return comp_rules, comp_map
+
+            driver_rules, driver_rule_map = _component_rules(driver, "driver")
+            raw_extensions = tool.get("extensions")
+            if "extensions" in tool and raw_extensions is not None and not isinstance(raw_extensions, list):
+                parse_errors.append("SARIF tool 'extensions' must be a list")
+            extensions = [as_dict(ext) for ext in raw_extensions] if isinstance(raw_extensions, list) else []
+            extension_rules = [
+                _component_rules(ext, f"extensions[{idx}]")
+                for idx, ext in enumerate(extensions)
+            ]
             raw_artifacts = run.get("artifacts")
             if "artifacts" in run and raw_artifacts is not None and not isinstance(raw_artifacts, list):
                 parse_errors.append("SARIF run 'artifacts' must be a list")
             artifacts = raw_artifacts if isinstance(raw_artifacts, list) else []
+            raw_logical_locs = run.get("logicalLocations")
+            if "logicalLocations" in run and raw_logical_locs is not None and not isinstance(raw_logical_locs, list):
+                parse_errors.append("SARIF run 'logicalLocations' must be a list")
+            run_logical_locs = raw_logical_locs if isinstance(raw_logical_locs, list) else []
             raw_results = run.get("results")
             if "results" in run and raw_results is not None and not isinstance(raw_results, list):
                 parse_errors.append("SARIF run 'results' must be a list")
@@ -87,14 +105,67 @@ class SarifParser(BaseParser):
                 kind = str(result.get("kind") or "").strip().lower()
                 if kind in {"pass", "notapplicable"}:
                     continue
-                rule_id = str(result.get("ruleId") or "")
-                if not rule_id and isinstance(result.get("ruleIndex"), int):
-                    rule_index = result["ruleIndex"]
-                    if isinstance(rules, list) and 0 <= rule_index < len(rules):
+                baseline_state = str(result.get("baselineState") or "").strip().lower()
+                status_map: dict[str, Literal["new", "unchanged", "resolved"]] = {
+                    "absent": "resolved",
+                    "new": "new",
+                    "unchanged": "unchanged",
+                    "updated": "unchanged",
+                }
+                finding_status: Literal["new", "unchanged", "resolved"] | None = status_map.get(baseline_state)
+
+                rule_ref = as_dict(result.get("rule"))
+                tc_ref = as_dict(rule_ref.get("toolComponent"))
+                rule_id = str(result.get("ruleId") or rule_ref.get("id") or "")
+                rule_index = result.get("ruleIndex")
+                if not isinstance(rule_index, int) or isinstance(rule_index, bool):
+                    rule_index = rule_ref.get("index")
+
+                target_comp = driver
+                rules = driver_rules
+                rule_map = driver_rule_map
+                if tc_ref:
+                    tc_idx = tc_ref.get("index")
+                    tc_guid = tc_ref.get("guid")
+                    tc_name = tc_ref.get("name")
+                    matched_ext: int | None = None
+                    if isinstance(tc_idx, int) and not isinstance(tc_idx, bool):
+                        if tc_idx == -1:
+                            matched_ext = -1
+                        elif 0 <= tc_idx < len(extensions):
+                            matched_ext = tc_idx
+                        else:
+                            parse_errors.append(f"SARIF toolComponent index {tc_idx} out of range")
+                    elif tc_guid is not None or tc_name is not None:
+                        for idx, ext in enumerate(extensions):
+                            if (tc_guid and ext.get("guid") == tc_guid) or (tc_name and ext.get("name") == tc_name):
+                                matched_ext = idx
+                                break
+                        if matched_ext is None and (
+                            (tc_guid and driver.get("guid") == tc_guid)
+                            or (tc_name and driver.get("name") == tc_name)
+                        ):
+                            matched_ext = -1
+                        if matched_ext is None:
+                            parse_errors.append(
+                                f"Unresolved SARIF toolComponent reference: {tc_guid or tc_name!r}"
+                            )
+                    if matched_ext is not None and matched_ext >= 0:
+                        target_comp = extensions[matched_ext]
+                        rules, rule_map = extension_rules[matched_ext]
+                    elif matched_ext is None:
+                        # Do not silently fall back to driver when an explicit toolComponent failed to resolve.
+                        target_comp = {}
+                        rules, rule_map = [], {}
+
+                if not rule_id and isinstance(rule_index, int) and not isinstance(rule_index, bool):
+                    if 0 <= rule_index < len(rules):
                         rule_id = str(as_dict(rules[rule_index]).get("id") or "")
                 rule = rule_map.get(rule_id, {})
+                if not rule and isinstance(rule_index, int) and not isinstance(rule_index, bool) and 0 <= rule_index < len(rules):
+                    rule = as_dict(rules[rule_index])
                 try:
-                    description = self._message(result.get("message"), rule, as_dict(driver))
+                    description = self._message(result.get("message"), rule, target_comp, driver)
                 except ValueError as exc:
                     parse_errors.append(str(exc))
                     description = self._text(result.get("message"))
@@ -161,25 +232,87 @@ class SarifParser(BaseParser):
                                 artifact = {**art_loc, **artifact, "uri": uri_raw}
                             else:
                                 parse_errors.append(f"SARIF artifactLocation index {art_index} out of range")
+                    uri_error = False
                     try:
                         uri = self._artifact_uri(artifact, as_dict(run.get("originalUriBaseIds")))
-                        parsed = urlsplit(uri or "")
-                        hostname = parsed.hostname if parsed.scheme in {"http", "https"} else None
                     except ValueError as exc:
                         parse_errors.append(str(exc))
+                        uri_error = True
                         uri = uri_raw if isinstance(uri_raw, str) else None
+                    try:
+                        parsed = urlsplit(uri or "")
+                        is_file_target = parsed.scheme not in {"http", "https"}
+                        hostname = parsed.hostname if not is_file_target else None
+                    except ValueError as exc:
+                        if not uri_error:
+                            parse_errors.append(str(exc))
+                        is_file_target = False
                         hostname = None
                     if hostname and not any(h.ip == hostname for h in hosts):
                         hosts.append(Host(ip=hostname))
                     region = as_dict(physical.get("region"))
                     start_line = region.get("startLine")
-                    location = f"{uri}:{start_line}" if uri and start_line is not None else (str(uri) if uri else None)
-                    observations.append(Observation(host=hostname, location=location, source_tool=source_tool))
-                    details = str(uri or "location")
-                    if region.get("startLine") is not None:
-                        details += f":{region['startLine']}"
-                    if region.get("startColumn") is not None:
-                        details += f":{region['startColumn']}"
+                    physical_location = None
+                    if uri and not hostname and is_file_target:
+                        physical_location = self._physical_location(
+                            artifact, region, as_dict(run.get("originalUriBaseIds")),
+                        )
+
+                    logical_raw = location.get("logicalLocations")
+                    logical_names: list[str] = []
+                    logical_details: list[str] = []
+                    logical_locations: list[LogicalLocation] = []
+                    if isinstance(logical_raw, list):
+                        for ll in logical_raw:
+                            if not isinstance(ll, dict):
+                                continue
+                            ll_idx = ll.get("index")
+                            resolved_ll = ll
+                            if isinstance(ll_idx, int) and not isinstance(ll_idx, bool):
+                                if 0 <= ll_idx < len(run_logical_locs) and isinstance(run_logical_locs[ll_idx], dict):
+                                    resolved_ll = {**run_logical_locs[ll_idx], **ll}
+                                else:
+                                    parse_errors.append(f"SARIF logicalLocation index {ll_idx} out of range")
+                            ll_name = str(
+                                resolved_ll.get("fullyQualifiedName")
+                                or resolved_ll.get("decoratedName")
+                                or resolved_ll.get("name")
+                                or ""
+                            ).strip()
+                            if not ll_name:
+                                continue
+                            ll_kind = str(resolved_ll.get("kind") or "").strip()
+                            logical_names.append(ll_name)
+                            logical_details.append(f"{ll_kind}: {ll_name}" if ll_kind else ll_name)
+                            logical_locations.append(LogicalLocation(
+                                name=self._optional_text(resolved_ll.get("name")),
+                                fully_qualified_name=self._optional_text(resolved_ll.get("fullyQualifiedName")),
+                                decorated_name=self._optional_text(resolved_ll.get("decoratedName")),
+                                kind=ll_kind or None,
+                            ))
+
+                    if uri:
+                        loc_str = f"{uri}:{start_line}" if start_line is not None else str(uri)
+                        details = str(uri)
+                        if region.get("startLine") is not None:
+                            details += f":{region['startLine']}"
+                        if region.get("startColumn") is not None:
+                            details += f":{region['startColumn']}"
+                        if logical_names:
+                            # Two results in one file line can differ only in the function or class.
+                            loc_str += f" [{', '.join(logical_names)}]"
+                            details += "\n" + "; ".join(logical_details)
+                    elif logical_names:
+                        loc_str = ", ".join(logical_names)
+                        details = "; ".join(logical_details)
+                    else:
+                        loc_str = None
+                        details = "location"
+
+                    observations.append(Observation(
+                        host=hostname, location=loc_str, source_tool=source_tool, logical_locations=logical_locations,
+                        physical_location=physical_location,
+                    ))
                     snippet = as_dict(region.get("snippet"))
                     evidence.append(Evidence(type="location", data=details, code=str(snippet.get("text") or "")))
                 rule_properties = as_dict(rule.get("properties"))
@@ -193,6 +326,7 @@ class SarifParser(BaseParser):
                 identifiers = clean_ids(rule_id)
                 identifiers.extend(clean_ids(as_dict(rule.get("properties")).get("cwe")))
                 findings.append(Finding(
+                    status=finding_status,
                     title=title,
                     severity=severity,
                     cvss_score=score,
@@ -210,6 +344,40 @@ class SarifParser(BaseParser):
             raise PartialImportError("; ".join(dict.fromkeys(parse_errors)), findings)
         return findings
 
+    @classmethod
+    def _physical_location(cls, artifact: dict, region: dict, bases: dict) -> PhysicalLocation | None:
+        """The file location as the input gives it: relative URI, base id and region. The base id
+        keeps its URI from originalUriBaseIds when the input names one."""
+        uri = artifact.get("uri")
+        if not isinstance(uri, str) or not uri:
+            return None
+        base_id = artifact.get("uriBaseId")
+        try:
+            has_scheme = bool(urlsplit(uri).scheme)
+        except ValueError:
+            has_scheme = False
+        base_id = base_id if isinstance(base_id, str) and base_id and not has_scheme else None
+        base_uri = None
+        if base_id is not None:
+            try:
+                base_uri = cls._artifact_uri(as_dict(bases.get(base_id)), bases)
+            except ValueError:
+                base_uri = None
+        return PhysicalLocation(
+            uri=uri,
+            uri_base_id=base_id,
+            uri_base=base_uri,
+            start_line=positive_int(region.get("startLine")),
+            start_column=positive_int(region.get("startColumn")),
+            end_line=positive_int(region.get("endLine")),
+            end_column=positive_int(region.get("endColumn")),
+        )
+
+    @staticmethod
+    def _optional_text(value: object) -> str | None:
+        text = str(value).strip() if isinstance(value, (str, int, float)) and not isinstance(value, bool) else ""
+        return text or None
+
     @staticmethod
     def _text(value: object) -> str:
         if isinstance(value, dict):
@@ -217,13 +385,15 @@ class SarifParser(BaseParser):
         return value if isinstance(value, str) else ""
 
     @classmethod
-    def _message(cls, value: object, rule: dict, driver: dict) -> str:
+    def _message(cls, value: object, rule: dict, component: dict, driver: dict | None = None) -> str:
         message = as_dict(value)
         text = cls._text(value)
         if not text and isinstance(message.get("id"), str):
             message_id = message["id"]
             text = cls._text(as_dict(rule.get("messageStrings")).get(message_id))
             if not text:
+                text = cls._text(as_dict(component.get("globalMessageStrings")).get(message_id))
+            if not text and driver is not None and driver is not component:
                 text = cls._text(as_dict(driver.get("globalMessageStrings")).get(message_id))
             if not text:
                 raise ValueError(f"Unresolved SARIF message id: {message_id!r}")

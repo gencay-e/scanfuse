@@ -238,7 +238,13 @@ def test_baseline_empty_local_ids_do_not_match_populated_same_tool_ids(tmp_path)
 
 
 def test_cli_excludes_other_hosts_from_baseline_matching(tmp_path):
-    previous = baseline(tmp_path, [item(host="192.0.2.2")])
+    # Both runs read SARIF, so the baseline scope covers the retest finding.
+    initial_source = tmp_path / "initial_source"
+    ScanfuseEngine(str(initial_source)).export_sarif([item(host="192.0.2.2")])
+    initial = tmp_path / "initial"
+    assert CliRunner().invoke(app, [str(initial_source / "report.sarif"), "--format-out", "json",
+                                    "-o", str(initial)]).exit_code == 0
+    previous = initial / "report.json"
     source = tmp_path / "source"
     ScanfuseEngine(str(source)).export_sarif([item(host="192.0.2.1")])
     output = tmp_path / "retest"
@@ -293,3 +299,137 @@ def test_cli_deep_config_exports_incomplete_report(tmp_path):
     report = json.loads((out / "report.json").read_text(encoding="utf-8"))
     assert report["complete"] is False
     assert "YAML nesting is too deep" in report["errors"][0]["message"]
+
+
+# Scope checks (`scope` field, added under schema_version 2 in 1.3.0). Expected values are
+# written from the raw testssl.sh input below: the finding title is the testssl id, HIGH maps
+# to High and LOW to Low.
+EMPTY_CONFIG_FINGERPRINT = "sha256:a1395f90557cda8bad07e136a8ec6f0fd9e54291cd43751666eb48163162d04d"
+MISMATCH_TAIL = "Findings outside the scope shared by both runs get no new or resolved status."
+
+
+def _testssl(path, *entries):
+    path.write_text(json.dumps([
+        {"id": ident, "ip": ip, "port": "443", "severity": severity, "finding": ident}
+        for ident, ip, severity in entries
+    ]), encoding="utf-8")
+    return str(path)
+
+
+def _run(*args):
+    result = CliRunner().invoke(app, [*map(str, args)])
+    return result, " ".join(result.output.split())
+
+
+def test_same_scope_stores_scope_and_compares_as_before(tmp_path):
+    from scanfuse import __version__
+
+    initial_scan = _testssl(tmp_path / "initial.json", ("TLS-A", "192.0.2.1", "HIGH"), ("TLS-B", "192.0.2.2", "LOW"))
+    result, _ = _run(initial_scan, "--host", "192.0.2.1", "--format-out", "json", "-o", tmp_path / "initial")
+    assert result.exit_code == 0, result.output
+    initial = json.loads((tmp_path / "initial" / "report.json").read_text(encoding="utf-8"))
+    assert initial["schema_version"] == 2
+    assert initial["tool_version"] == __version__
+    assert initial["complete"] is True
+    assert initial["scope"] == {
+        "scanner_families": ["testssl"], "host_filter": "192.0.2.1", "min_severity": None,
+        "config_fingerprint": EMPTY_CONFIG_FINGERPRINT,
+    }
+    assert initial["baseline_comparison"] is None
+
+    retest_scan = _testssl(tmp_path / "retest.json", ("TLS-C", "192.0.2.1", "HIGH"), ("TLS-B", "192.0.2.2", "LOW"))
+    result, output = _run(retest_scan, "--host", "192.0.2.1", "--baseline", tmp_path / "initial" / "report.json",
+                          "--format-out", "json", "-o", tmp_path / "retest")
+    assert result.exit_code == 0, result.output
+    assert "Warning" not in output and "Scope unknown" not in output
+    report = json.loads((tmp_path / "retest" / "report.json").read_text(encoding="utf-8"))
+    assert [(f["title"], f["status"]) for f in report["findings"]] == [("TLS-C", "new")]
+    assert [(f["title"], f["status"]) for f in report["resolved"]] == [("TLS-A", "resolved")]
+    assert report["baseline_comparison"] == {
+        "scope": "same", "differences": [], "baseline_scope": initial["scope"],
+        "note": "The baseline has the same scope as this run.",
+    }
+
+
+@pytest.mark.parametrize("option,value,field,label", [
+    ("--host", "192.0.2.1", "host_filter", "--host (baseline: 192.0.2.1, this run: none)"),
+    ("--min-severity", "High", "min_severity", "--min-severity (baseline: High, this run: none)"),
+])
+def test_different_filter_warns_and_assigns_no_misleading_status(tmp_path, option, value, field, label):
+    initial_scan = _testssl(tmp_path / "initial.json", ("TLS-A", "192.0.2.1", "HIGH"), ("TLS-B", "192.0.2.2", "LOW"))
+    result, _ = _run(initial_scan, option, value, "--format-out", "json", "-o", tmp_path / "initial")
+    assert result.exit_code == 0, result.output
+    # Same raw findings plus one finding inside the baseline's filter, retested without the filter.
+    retest_scan = _testssl(tmp_path / "retest.json", ("TLS-A", "192.0.2.1", "HIGH"),
+                           ("TLS-B", "192.0.2.2", "LOW"), ("TLS-C", "192.0.2.1", "HIGH"))
+    note = f"Scope mismatch: {label}. {MISMATCH_TAIL}"
+    for fmt in ("json", "markdown"):
+        result, output = _run(retest_scan, "--baseline", tmp_path / "initial" / "report.json",
+                              "--format-out", fmt, "-o", tmp_path / fmt)
+        assert result.exit_code == 0, result.output
+        assert f"Warning: {note}" in output
+    report = json.loads((tmp_path / "json" / "report.json").read_text(encoding="utf-8"))
+    assert [(f["title"], f["status"]) for f in report["findings"]] == [
+        ("TLS-A", "unchanged"), ("TLS-B", None), ("TLS-C", "new"),
+    ]
+    assert report["resolved"] == []
+    assert report["baseline_comparison"]["scope"] == "different"
+    assert report["baseline_comparison"]["differences"] == [field]
+    assert report["baseline_comparison"]["baseline_scope"][field] == value
+    assert report["baseline_comparison"]["note"] == note
+    index = (tmp_path / "markdown" / "index.md").read_text(encoding="utf-8")
+    assert "## Retest comparison" in index and "Scope mismatch:" in index
+    assert "[TLS-B](tls-b.md) (Source" in index
+
+
+def test_missing_scanner_family_blocks_resolved(tmp_path):
+    initial_scan = _testssl(tmp_path / "initial.json", ("TLS-A", "192.0.2.1", "HIGH"))
+    grype = tmp_path / "grype.json"
+    grype.write_text('{"matches": []}', encoding="utf-8")
+    result, _ = _run(initial_scan, grype, "--format-out", "json", "-o", tmp_path / "initial")
+    assert result.exit_code == 0, result.output
+    retest_scan = _testssl(tmp_path / "retest.json", ("TLS-C", "192.0.2.1", "HIGH"))
+    result, output = _run(retest_scan, "--baseline", tmp_path / "initial" / "report.json",
+                          "--format-out", "json", "-o", tmp_path / "retest")
+    assert result.exit_code == 0, result.output
+    assert "scanner families (baseline: grype, testssl, this run: testssl)" in output
+    report = json.loads((tmp_path / "retest" / "report.json").read_text(encoding="utf-8"))
+    # The retest ran fewer scanners: what it adds is new, but absence proves nothing.
+    assert [(f["title"], f["status"]) for f in report["findings"]] == [("TLS-C", "new")]
+    assert report["resolved"] == []
+
+
+def test_baseline_without_scope_is_read_with_scope_unknown_note(tmp_path):
+    initial_scan = _testssl(tmp_path / "initial.json", ("TLS-A", "192.0.2.1", "HIGH"), ("TLS-D", "192.0.2.1", "LOW"))
+    result, _ = _run(initial_scan, "--format-out", "json", "-o", tmp_path / "initial")
+    assert result.exit_code == 0, result.output
+    path = tmp_path / "initial" / "report.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    old = {"schema_version": 2, "complete": True, "errors": [], "findings": data["findings"], "resolved": []}
+    path.write_text(json.dumps(old), encoding="utf-8")
+
+    retest_scan = _testssl(tmp_path / "retest.json", ("TLS-A", "192.0.2.1", "HIGH"), ("TLS-B", "192.0.2.2", "LOW"))
+    note = ("Scope unknown: the baseline report does not record its filters, scanners or configuration. "
+            "The new and resolved statuses assume that both runs used the same scope.")
+    for fmt in ("json", "markdown"):
+        result, output = _run(retest_scan, "--baseline", path, "--format-out", fmt, "-o", tmp_path / fmt)
+        assert result.exit_code == 0, result.output
+        assert f"Note: {note}" in output
+    report = json.loads((tmp_path / "json" / "report.json").read_text(encoding="utf-8"))
+    assert report["complete"] is True
+    assert [(f["title"], f["status"]) for f in report["findings"]] == [("TLS-A", "unchanged"), ("TLS-B", "new")]
+    assert [(f["title"], f["status"]) for f in report["resolved"]] == [("TLS-D", "resolved")]
+    assert report["baseline_comparison"] == {
+        "scope": "unknown", "differences": [], "baseline_scope": None, "note": note,
+    }
+    assert "Scope unknown:" in (tmp_path / "markdown" / "index.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("scope", [None, "zap", {"scanner_families": "zap", "host_filter": None,
+                                                 "min_severity": None, "config_fingerprint": "sha256:0"}])
+def test_baseline_with_invalid_scope_is_rejected(tmp_path, scope):
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps({"schema_version": 2, "complete": True, "scope": scope, "findings": []}),
+                    encoding="utf-8")
+    with pytest.raises(ValueError, match="baseline scope is invalid"):
+        compare_baseline([], path)

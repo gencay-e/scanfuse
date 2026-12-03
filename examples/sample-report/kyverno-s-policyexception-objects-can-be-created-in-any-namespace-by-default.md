@@ -28,12 +28,16 @@ Update github.com/kyverno/kyverno from 1.9.2 to 1.13.0.
 ## Evidence
 ### target
 
+Source: trivy; Hosts: local (filesystem)
+
 ```
 go.mod
 ```
 
 
 ### package
+
+Source: trivy; Hosts: local (filesystem)
 
 ```
 Package: github.com/kyverno/kyverno

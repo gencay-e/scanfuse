@@ -1,0 +1,10 @@
+{
+  "sample": "public/extended/nikto.csv",
+  "format": "nikto",
+  "generator": "Nikto - v2.6.1/ (CSV preamble line)",
+  "finding_count": 1,
+  "merged_count": 1,
+  "findings": [
+    {"title": "Suggested security header missing: x-content-type-options.", "severity": "Info", "hosts": [{"ip": "192.0.2.1", "hostname": "192.0.2.1"}], "port": "8765/tcp", "identifiers": ["https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Content-Type-Options"], "locations": ["GET /"]}
+  ]
+}
