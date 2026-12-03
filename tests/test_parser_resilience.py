@@ -189,9 +189,12 @@ def test_reference_to_an_entity_of_an_external_dtd_never_reads_it(tmp_path, secr
 
 _BOMB_SCRIPT = """
 import sys
-if sys.platform != "win32":
+if sys.platform == "linux":
     import resource
-    resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    cap = 1 << 30
+    limit = cap if hard == resource.RLIM_INFINITY else min(cap, hard)
+    resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
 from scanfuse.cli import app
 sys.argv = ["scanfuse", *sys.argv[1:]]
 app()

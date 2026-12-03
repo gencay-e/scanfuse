@@ -146,6 +146,16 @@ def test_unpaired_surrogates_in_input_fail_as_incomplete_import_without_crash(tm
     assert (out / "valid.md").exists()
 
 
+def _json_loads_hits_recursion_limit() -> bool:
+    import json
+
+    try:
+        json.loads("[" * 100_000 + "]" * 100_000)
+    except RecursionError:
+        return True
+    return False
+
+
 @pytest.mark.parametrize("fmt", ["auto", "nuclei", "trivy", "sarif", "semgrep", "grype", "nikto", "testssl"])
 def test_deeply_nested_json_is_a_clean_input_error(tmp_path, fmt):
     from typer.testing import CliRunner
@@ -157,8 +167,33 @@ def test_deeply_nested_json_is_a_clean_input_error(tmp_path, fmt):
     result = CliRunner().invoke(app, [str(source), "-f", fmt, "-o", str(tmp_path / "out")])
     assert result.exit_code == 1
     assert result.exception is None or isinstance(result.exception, SystemExit)
+    collapsed = " ".join(result.stdout.split())
+    if _json_loads_hits_recursion_limit() or fmt == "nikto":
+        assert "JSON nesting is too deep" in collapsed
+    else:
+        assert "Error parsing" in collapsed
+    assert "recursion" not in result.stdout.lower()
+    assert not (tmp_path / "out").exists()
+
+
+def test_engine_converts_parser_recursion_error_to_clean_message(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from scanfuse.cli import app
+    from scanfuse.parsers.trivy import TrivyParser
+
+    source = tmp_path / "deep.json"
+    source.write_text("{}", encoding="utf-8")
+
+    def _boom(self, file_path: str):  # noqa: ANN001, ARG001
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(TrivyParser, "parse", _boom)
+    result = CliRunner().invoke(app, [str(source), "-f", "trivy", "-o", str(tmp_path / "out")])
+    assert result.exit_code == 1
+    assert result.exception is None or isinstance(result.exception, SystemExit)
     assert "JSON nesting is too deep" in " ".join(result.stdout.split())
-    assert "recursion" not in result.stdout
+    assert "recursion" not in result.stdout.lower()
     assert not (tmp_path / "out").exists()
 
 
