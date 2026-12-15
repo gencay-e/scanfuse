@@ -101,6 +101,7 @@ testpaths = ["tests"]
 
 [tool.mutmut]
 source_paths = ["scanfuse"]
+also_copy = ["schemas"]
 only_mutate = [
     "scanfuse/parsers/*",
     "scanfuse/engine.py",
