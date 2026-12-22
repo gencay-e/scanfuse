@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 (2026-12-22)
+
+* **Nmap host scripts:** Results of host scripts such as `smb-vuln-ms17-010` were dropped without a message. Each one is now an Info finding `Host Script: <id>` with the script output as evidence. The severity stays Info even if the output says `VULNERABLE`, as for port scripts.
+* **Grype remediation:** The remediation of a Grype finding is now a sentence with the package and versions (`Update demo from 1.0 to 2.0.`), as for Trivy, instead of only the first fixed version number.
+
 ## 1.3.0 (2026-12-03)
 
 1.2.3 was not released; its fixes are part of 1.3.0.

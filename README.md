@@ -4,7 +4,14 @@
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/gencay-e/scanfuse/blob/main/LICENSE)
 [![CI](https://github.com/gencay-e/scanfuse/actions/workflows/ci.yml/badge.svg)](https://github.com/gencay-e/scanfuse/actions/workflows/ci.yml)
 
-`scanfuse` is an offline CLI that normalizes the output of 11 scanner formats (Nmap, Nuclei, OWASP ZAP, Burp Suite, Nessus, Trivy, SARIF, Semgrep, Grype, Nikto, and testssl.sh), deduplicates findings across tools and hosts, and writes unified reports as Markdown, standalone HTML, JSON, CSV, SARIF, or PDF. It runs locally and makes no network requests.
+**Turn a folder of scanner output into one report.** `scanfuse` reads Nmap, Nuclei, OWASP ZAP, Burp Suite, Nessus, Trivy, SARIF, Semgrep, Grype, Nikto, and testssl.sh files, merges matching findings, and writes Markdown, standalone HTML, JSON, CSV, SARIF, or PDF. It runs locally and makes no network requests.
+
+```bash
+pipx install scanfuse
+scanfuse nmap.xml nuclei.json zap.xml -o report   # then open report/report.html
+```
+
+Findings merge only when title, identifiers, port, and location match (see [Deduplication](#deduplication-and-filter-order)). Two tools that name the same issue differently stay two findings.
 
 <img alt="Scan files from Nmap, Nuclei, ZAP, Burp, Nessus, Trivy, SARIF, Semgrep, Grype, Nikto, and testssl.sh go into scanfuse, which outputs index.md, report.html, report.json, report.csv, report.sarif, or report.pdf" src="https://raw.githubusercontent.com/gencay-e/scanfuse/main/docs/images/scanfuse-flow.svg" width="900">
 
@@ -30,6 +37,18 @@ pipx install git+https://github.com/gencay-e/scanfuse   # latest main branch
 You can also install with `pip install scanfuse`, or from a local checkout with `pipx install .`.
 
 Standalone executables for Linux (`x86_64`), Windows (`x86_64`), and macOS (`arm64`) are attached to each release on the [Releases page](https://github.com/gencay-e/scanfuse/releases) along with `SHA256SUMS`. To compile your own executable, see [Development and building](#development-and-building).
+
+## Try it
+
+No scan at hand? Two small test files show a ZAP and a Burp finding merged into one:
+
+```bash
+base=https://raw.githubusercontent.com/gencay-e/scanfuse/main/tests/fixtures
+curl -fLO "$base/dummy_zap.xml" -fLO "$base/dummy_burp_view.xml"
+scanfuse dummy_zap.xml dummy_burp_view.xml -o demo
+```
+
+Open `demo/report.html`. "SQL Injection" lists both tools as its source.
 
 ## Usage
 
@@ -162,7 +181,7 @@ Processing order:
 ```json
 {
   "schema_version": 2,
-  "tool_version": "1.3.0",
+  "tool_version": "1.3.1",
   "complete": true,
   "scope": {
     "scanner_families": ["zap"],

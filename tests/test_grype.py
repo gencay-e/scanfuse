@@ -15,7 +15,7 @@ def test_grype_parser(tmp_path):
     finding = GrypeParser().parse(str(path))[0]
     assert finding.title == "CVE-2024-1234 in demo"
     assert finding.severity == "High"
-    assert finding.remediation == "2.0"
+    assert finding.remediation == "Update demo from 1.0 to 2.0."
 
 
 def test_grype_fixture_reads_cvss_and_target():
@@ -25,7 +25,7 @@ def test_grype_fixture_reads_cvss_and_target():
     assert grpc.title == "CVE-2023-44487 in google.golang.org/grpc"
     assert grpc.cvss_score == 7.5
     assert grpc.cvss_vector == "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
-    assert grpc.remediation == "1.58.3"
+    assert grpc.remediation == "Update google.golang.org/grpc from 1.56.0 to 1.58.3."
     assert grpc.hosts[0].hostname == "alpine:3.18"
     assert findings[1].severity == "Info"  # Grype Negligible
     assert findings[1].cvss_score is None

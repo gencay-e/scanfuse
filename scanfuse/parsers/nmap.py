@@ -28,6 +28,18 @@ def _best_os_guess(host_elem: ET.Element) -> str | None:
     return best_name
 
 
+def _script_result(script: ET.Element) -> tuple[str, str]:
+    """Return the script id and its output, falling back to the text or structured child elements."""
+    output = script.get("output", "") or (script.text or "").strip()
+    if not output:
+        output = "; ".join(
+            (f"{e.get('key')}: " if e.get("key") else "") + (e.text or "")
+            for e in script.iter()
+            if e is not script and (e.text or "").strip()
+        ).strip()
+    return script.get("id", ""), output
+
+
 class NmapParser(BaseParser):
     def parse(self, file_path: str) -> list[Finding]:
         findings = []
@@ -130,18 +142,7 @@ class NmapParser(BaseParser):
                                 evidence_text += f"\nVersion: {version}"
 
                             for script in port_elem.findall("script"):
-                                script_id = script.get("id", "")
-                                script_output = script.get("output", "")
-                                if not script_output:
-                                    # Fallback to script.text or structured child elements
-                                    script_output = (script.text or "").strip()
-                                    if not script_output:
-                                        elems = [
-                                            (e.get("key") + ": " if e.get("key") else "") + (e.text or "")
-                                            for e in script.iter()
-                                            if e is not script and (e.text or "").strip()
-                                        ]
-                                        script_output = "; ".join(elems).strip()
+                                script_id, script_output = _script_result(script)
                                 evidence_text += f"\nScript {script_id}: {script_output}".rstrip()
 
                             evidence = Evidence(
@@ -160,6 +161,20 @@ class NmapParser(BaseParser):
                                 port=f"{portid}/{protocol}" if portid else None,
                             )
                             findings.append(finding)
+
+                    # Host scripts (smb-vuln-*, smb-os-discovery, ...) belong to no port.
+                    for script in host_elem.findall("hostscript/script"):
+                        script_id, script_output = _script_result(script)
+                        if not script_output:
+                            continue
+                        findings.append(Finding(
+                            title=f"Host Script: {script_id or 'unknown'}",
+                            severity="Info",
+                            description=f"The Nmap host script {script_id or 'unknown'} returned a result.",
+                            hosts=[host_model],
+                            evidence=[Evidence(type="host-script", data=script_output.strip())],
+                            source_tool="nmap",
+                        ))
 
                     host_elem.clear()
                     root.clear()

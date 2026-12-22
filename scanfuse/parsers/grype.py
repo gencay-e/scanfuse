@@ -117,7 +117,9 @@ class GrypeParser(BaseParser):
             cve_list = cve_ids(vuln_id)
             cvss_score, cvss_vector = _select_grype_cvss(vulnerability)
             fix_versions = as_dict(vulnerability.get("fix")).get("versions")
-            remediation = str(fix_versions[0]) if isinstance(fix_versions, list) and fix_versions else None
+            fixed_in = " or ".join(str(v) for v in fix_versions) if isinstance(fix_versions, list) else ""
+            installed = f" from {pkg_version}" if pkg_version else ""
+            remediation = f"Update {package}{installed} to {fixed_in}." if fixed_in else None
             related = match.get("relatedVulnerabilities")
             related_ids = [item.get("id") for item in related if isinstance(item, dict)] \
                 if isinstance(related, list) else []

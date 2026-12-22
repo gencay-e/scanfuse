@@ -4,7 +4,7 @@
 
 Report vulnerabilities privately through GitHub's [private vulnerability reporting](https://github.com/gencay-e/scanfuse/security/advisories/new) rather than opening a public issue.
 
-Supported versions: `1.2.x`.
+Supported versions: `1.3.x`.
 
 ## Security controls
 
