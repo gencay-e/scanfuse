@@ -148,7 +148,7 @@ class NiktoParser(BaseParser):
         if root is None:
             raise ValueError(f"Invalid Nikto XML: {parse_error}")
         root_name = root.tag.rsplit("}", 1)[-1]
-        if root_name not in {"niktoscan", "scandetails"}:
+        if root_name not in {"niktoscan", "niktoscans", "scandetails"}:
             raise ValueError(f"Not a valid Nikto XML report: unexpected root {root_name!r}")
         findings: list[Finding] = []
         scan_details = root.findall(".//scandetails")

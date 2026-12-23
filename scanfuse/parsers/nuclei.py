@@ -1,6 +1,7 @@
 import ipaddress
 import json
 import math
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from pydantic import ValidationError
@@ -26,6 +27,7 @@ class NucleiParser(BaseParser):
     def _parse(self, file_path: str) -> list[Finding]:
         findings = []
         invalid_lines: list[int] = []
+        unmatched = False
 
         with open(file_path, encoding="utf-8-sig") as f:
             for line_idx, line in enumerate(f, start=1):
@@ -38,10 +40,16 @@ class NucleiParser(BaseParser):
                     if not self._looks_like_nuclei(data):
                         invalid_lines.append(line_idx)
                         continue
+                    if _is_unmatched(data):
+                        unmatched = True
+                        continue
                     findings.append(self._parse_dict(data))
                 except (json.JSONDecodeError, ValidationError, ValueError, TypeError, AttributeError):
                     invalid_lines.append(line_idx)
 
+        # Nuclei writes an empty file when nothing matched.
+        if not findings and not invalid_lines and (unmatched or not Path(file_path).read_bytes().strip()):
+            return []
         if not findings or invalid_lines:
             # Fallback: maybe it's a JSON array instead of JSONL
             with open(file_path, encoding="utf-8-sig") as f:
@@ -56,6 +64,9 @@ class NucleiParser(BaseParser):
                             if not self._looks_like_nuclei(item):
                                 invalid_items.append(index)
                                 continue
+                            if _is_unmatched(item):
+                                unmatched = True
+                                continue
                             try:
                                 findings.append(self._parse_dict(item))
                             except (ValidationError, ValueError, TypeError, AttributeError):
@@ -65,7 +76,11 @@ class NucleiParser(BaseParser):
                                 f"Invalid Nuclei finding at array position {invalid_items[0]}",
                                 findings,
                             )
+                        if unmatched and not findings and not invalid_items:
+                            return []
                     elif self._looks_like_nuclei(data):
+                        if _is_unmatched(data):
+                            return []
                         try:
                             findings = [self._parse_dict(data)]
                         except (ValidationError, ValueError, TypeError, AttributeError):
@@ -198,6 +213,20 @@ class NucleiParser(BaseParser):
         elif matched_at:
             evidence_list.append(Evidence(type="match", data=f"Matched at: {matched_at}"))
 
+        # One template can report several results at the same URL that differ only here, for
+        # example one per missing header. They merge into one finding, so each needs its evidence.
+        details = [
+            f"{label}: {data[key]}"
+            for label, key in (("Matcher", "matcher-name"), ("Extractor", "extractor-name"))
+            if data.get(key)
+        ]
+        extracted = data.get("extracted-results")
+        if extracted:
+            values = extracted if isinstance(extracted, list) else [extracted]
+            details.append("Extracted: " + ", ".join(str(value) for value in values))
+        if details:
+            evidence_list.append(Evidence(type="matcher", data="\n".join(details)))
+
         cwe_raw = classification.get("cwe-id")
         cwes = [cwe_id(c) for c in cwe_raw] if isinstance(cwe_raw, list) else [cwe_id(cwe_raw)]
         identifiers = clean_ids(
@@ -230,6 +259,11 @@ class NucleiParser(BaseParser):
             port=f"{port}/tcp" if port is not None else None,
             source_tool="nuclei"
         )
+
+
+def _is_unmatched(data: dict) -> bool:
+    """With `-matcher-status` Nuclei also writes a result for every template that did not match."""
+    return data.get("matcher-status") is False
 
 
 def _is_ip(value: str) -> bool:

@@ -32,13 +32,12 @@ def test_os_guess_appears_in_the_markdown_report(tmp_path):
     assert "OS: Linux 5.0 - 5.7 (97%)" in text
 
 
-def test_scan_without_open_ports_says_so_and_exports_nothing(tmp_path):
+def test_scan_without_open_ports_says_so_and_writes_an_empty_report(tmp_path):
     out = tmp_path / "out"
     result = runner.invoke(app, [os.path.join(FIXTURES, "real_nmap_closed_ports.xml"), "-o", str(out)])
     assert result.exit_code == 0, result.stdout
-    assert "no findings" in result.stdout.lower()
-    assert "Nothing was exported" in result.stdout
-    assert not out.exists()
+    assert "Found 0 findings" in result.stdout
+    assert "Total Findings: 0" in (out / "index.md").read_text(encoding="utf-8")
 
 
 def test_cpe_from_version_detection_is_kept_as_identifier(tmp_path):

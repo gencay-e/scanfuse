@@ -91,7 +91,7 @@ def _compatible_findings(a: Finding, b: Finding) -> bool:
 def compare_baseline(
     findings: list[Finding], path: Path, *, complete: bool = True,
     filter_previous: Callable[[list[Finding]], list[Finding]] | None = None,
-    scope: ScopeCheck | None = None,
+    scope: ScopeCheck | None = None, merge_packages: bool = False,
 ) -> list[Finding]:
     """Mark findings unchanged or new and return the resolved baseline findings.
 
@@ -140,7 +140,7 @@ def compare_baseline(
     # no columns and no logical names next to file locations) matches on the rest of the
     # identity, so the added detail alone changes nothing.
     def key(f: Finding) -> object:
-        return _identity(f, regions=False, logical=False)
+        return _identity(f, regions=False, logical=False, packages=merge_packages)
 
     before_by_id: dict[object, list[Finding]] = {}
     for prev in previous:

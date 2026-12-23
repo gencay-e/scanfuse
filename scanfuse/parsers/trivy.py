@@ -9,6 +9,7 @@ from scanfuse.parsers.base import (
     cve_ids,
     cwe_id,
     extract_urls,
+    package_name,
     path_to_uri,
     positive_int,
 )
@@ -136,6 +137,25 @@ def _file_observations(target: object, details: object, host: Host) -> list[Obse
     )]
 
 
+def _kubernetes_results(resources: list, parse_errors: list[str]) -> list[tuple[object, Host]]:
+    """The results of a `trivy k8s` report with the asset each belongs to: the workload."""
+    pairs: list[tuple[object, Host]] = []
+    for resource in resources:
+        if not isinstance(resource, dict):
+            parse_errors.append("Trivy Kubernetes resource entry must be an object")
+            continue
+        parts = [str(resource.get(key) or "") for key in ("Namespace", "Kind", "Name")]
+        name = "/".join(part for part in parts if part) or "unknown resource"
+        if resource.get("Error"):
+            parse_errors.append(f"Trivy could not scan {name}: {resource['Error']}")
+        results = resource.get("Results")
+        if results is not None and not isinstance(results, list):
+            parse_errors.append(f"Trivy 'Results' for {name} must be a list")
+            continue
+        pairs.extend((result, Host(ip="unknown", hostname=name)) for result in results or [])
+    return pairs
+
+
 class TrivyParser(BaseParser):
     def parse(self, file_path: str) -> list[Finding]:
         findings = []
@@ -154,7 +174,7 @@ class TrivyParser(BaseParser):
             data = {"ArtifactName": str(data[0].get("Target") or "unknown-artifact"), "Results": data}
 
         # Basic check to see if it looks like a Trivy report
-        if not isinstance(data, dict) or ("SchemaVersion" not in data and "ArtifactName" not in data):
+        if not isinstance(data, dict) or not (data.keys() & {"SchemaVersion", "ArtifactName", "ClusterName"}):
             raise ValueError(f"Not a valid Trivy JSON file: {file_path}")
 
         default_host, artifact_evidence = _artifact_identity(data)
@@ -171,11 +191,18 @@ class TrivyParser(BaseParser):
         raw_results = data.get("Results")
         if "Results" in data and raw_results is not None and not isinstance(raw_results, list):
             raise ValueError(f"Not a valid Trivy JSON file: 'Results' must be a list in {file_path}")
-        results = raw_results or []
         parse_errors: list[str] = []
+        results: list[tuple[object, Host]] = [(result, default_host) for result in raw_results or []]
+        # `trivy k8s`: `--report all` writes "Resources" (up to 0.4x "Vulnerabilities" and
+        # "Misconfigurations"), `--report summary` writes "Findings".
+        for key in ("Resources", "Findings", "Vulnerabilities", "Misconfigurations"):
+            resources = data.get(key)
+            if resources is not None and not isinstance(resources, list):
+                raise ValueError(f"Not a valid Trivy JSON file: '{key}' must be a list in {file_path}")
+            results.extend(_kubernetes_results(resources or [], parse_errors))
         current_image_host: Host | None = None
 
-        for result in results:
+        for result, result_host in results:
             if not isinstance(result, dict):
                 parse_errors.append("Trivy result entry must be an object")
                 continue
@@ -204,7 +231,7 @@ class TrivyParser(BaseParser):
                     host_model = _host_for_target(target_raw)
                     current_image_host = None
             else:
-                host_model = default_host
+                host_model = result_host
 
             # Parse Vulnerabilities (CVEs)
             raw_vulns = result.get("Vulnerabilities")
@@ -237,7 +264,8 @@ class TrivyParser(BaseParser):
 
                 evidence_list = [Evidence(type="target", data=target), *([artifact_evidence.model_copy()] if artifact_evidence else [])]
                 if pkg_name:
-                    evidence_list.append(Evidence(type="package", data=f"Package: {pkg_name}\nInstalled: {installed_ver}"))
+                    evidence_list.append(Evidence(type="package", data=f"Package: {pkg_name}\nInstalled: {installed_ver}"
+                                                  + (f"\nPath: {vuln['PkgPath']}" if vuln.get("PkgPath") else "")))
 
                 cwe_ids = vuln.get("CweIDs")
                 vuln_identifiers = clean_ids(
@@ -258,6 +286,10 @@ class TrivyParser(BaseParser):
                     evidence=evidence_list,
                     source_tool="trivy"
                 )
+                if pkg_name:
+                    pkg_identifier = vuln.get("PkgIdentifier")
+                    finding._package = package_name(
+                        str(pkg_name), pkg_identifier.get("PURL") if isinstance(pkg_identifier, dict) else None)
                 findings.append(finding)
 
             # Parse Misconfigurations (IaC)
@@ -303,6 +335,9 @@ class TrivyParser(BaseParser):
                     evidence_list.append(Evidence(type="cause", data=cause_text.strip()))
                 elif cause:
                     evidence_list.append(Evidence(type="cause", data=str(cause).strip()))
+
+                if misconf.get("Message"):
+                    evidence_list.append(Evidence(type="message", data=str(misconf["Message"])))
 
                 finding = Finding(
                     title=title,
@@ -351,6 +386,32 @@ class TrivyParser(BaseParser):
                     source_tool="trivy"
                 )
                 findings.append(finding)
+
+            # Parse Licenses (`--scanners license`)
+            raw_licenses = result.get("Licenses")
+            if raw_licenses is not None and not isinstance(raw_licenses, list):
+                parse_errors.append(f"Trivy 'Licenses' for {target} must be a list")
+                raw_licenses = []
+            for lic in raw_licenses or []:
+                if not isinstance(lic, dict):
+                    parse_errors.append(f"Trivy license entry for {target} must be an object")
+                    continue
+                lic_name = str(lic.get("Name") or "Unknown license")
+                subject = str(lic.get("PkgName") or lic.get("FilePath") or target)
+                category = str(lic.get("Category") or "unknown")
+                findings.append(Finding(
+                    title=f"License {lic_name} in {subject}",
+                    severity=severity_map.get(str(lic.get("Severity") or "UNKNOWN").upper(), "Info"),
+                    description=f"Trivy reports the license {lic_name} (category: {category}) for {subject}.",
+                    references=extract_urls(lic.get("Link")),
+                    hosts=[host_model],
+                    evidence=[Evidence(type="target", data=target),
+                              *([artifact_evidence.model_copy()] if artifact_evidence else [])],
+                    source_tool="trivy",
+                ))
+
+            if result.get("CryptoFindings"):
+                parse_errors.append(f"Trivy 'CryptoFindings' for {target} are not supported and were left out")
 
         if parse_errors:
             message = "; ".join(parse_errors)

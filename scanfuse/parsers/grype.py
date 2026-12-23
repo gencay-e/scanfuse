@@ -12,6 +12,7 @@ from scanfuse.parsers.base import (
     clean_ids,
     cve_ids,
     extract_urls,
+    package_name,
 )
 
 _CVSS_PREFIX = re.compile(r"CVSS:([34])\.\d+/", re.IGNORECASE)
@@ -98,6 +99,9 @@ class GrypeParser(BaseParser):
         if isinstance(target, dict):
             target = target.get("userInput") or target.get("imageID") or target.get("path")
         target_name = str(target or source_info.get("name") or source_info.get("imageName") or "image")
+        # As for Trivy: a scan of the current directory is local, anything else has a name.
+        asset = Host(ip="local", hostname="filesystem") if target_name in {".", "./", ".\\"} \
+            else Host(ip="unknown", hostname=target_name)
 
         for match in matches:
             if not isinstance(match, dict):
@@ -123,19 +127,26 @@ class GrypeParser(BaseParser):
             related = match.get("relatedVulnerabilities")
             related_ids = [item.get("id") for item in related if isinstance(item, dict)] \
                 if isinstance(related, list) else []
-            findings.append(Finding(
+            locations = artifact.get("locations")
+            paths = [str(place["path"]) for place in locations if isinstance(place, dict) and place.get("path")] \
+                if isinstance(locations, list) else []
+            finding = Finding(
                 title=f"{vuln_id} in {package}",
                 severity=severity,
                 description=description,
                 remediation=remediation,
-                hosts=[Host(ip="local", hostname=str(target_name))],
-                evidence=[Evidence(type="package", data=f"{package} {pkg_version or ''}".strip())],
+                hosts=[asset.model_copy()],
+                evidence=[Evidence(type="package", data="\n".join([
+                    f"{package} {pkg_version or ''}".strip(), *(f"Path: {path}" for path in paths)]))],
                 source_tool="grype",
                 identifiers=clean_ids(vuln_id, cve_list, related_ids),
                 references=extract_urls(vulnerability.get("urls"), vulnerability.get("links")),
                 cvss_vector=cvss_vector,
                 cvss_score=cvss_score,
-            ))
+            )
+            if artifact.get("name"):
+                finding._package = package_name(package, artifact.get("purl"))
+            findings.append(finding)
         if parse_errors:
             message = "; ".join(dict.fromkeys(parse_errors))
             if findings:

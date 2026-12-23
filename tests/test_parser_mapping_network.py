@@ -225,9 +225,8 @@ def test_nuclei_single_pretty_printed_object(tmp_path):
     assert finding.title == "Hit"
 
 
-def test_nuclei_file_with_only_blank_lines_is_not_valid(tmp_path):
-    with pytest.raises(ValueError, match="Not a valid Nuclei JSON/JSONL file"):
-        _nuclei(tmp_path, "", "  ")
+def test_nuclei_file_with_only_blank_lines_has_no_findings(tmp_path):
+    assert _nuclei(tmp_path, "", "  ") == []
 
 
 # --- Nikto ------------------------------------------------------------------------------------

@@ -87,14 +87,32 @@ themeSelector.addEventListener('change', () => {
 });
 document.getElementById('searchTitle').addEventListener('input', filterFindings);
 document.getElementById('filterSeverity').addEventListener('change', filterFindings);
+// The entries of the findings overview by the finding they link to. The script runs before the
+// report is parsed, so they are collected later.
+const overview = new Map();
+document.addEventListener('DOMContentLoaded', () => {
+  const ids = new Set([...document.querySelectorAll('.finding-block')].map(el => el.id));
+  document.querySelectorAll('li > a[href^="#"]').forEach(link => {
+    const id = link.getAttribute('href').slice(1);
+    if (ids.has(id) && !overview.has(id)) overview.set(id, link.closest('li'));
+  });
+});
 function filterFindings() {
   const search = document.getElementById('searchTitle').value.toLowerCase();
   const sev = document.getElementById('filterSeverity').value;
-  document.querySelectorAll('.finding-block').forEach(el => {
+  const blocks = document.querySelectorAll('.finding-block');
+  let shown = 0;
+  blocks.forEach(el => {
     const titleMatch = el.getAttribute('data-title').includes(search);
     const sevMatch = sev === 'All' || el.getAttribute('data-severity') === sev;
-    el.style.display = (titleMatch && sevMatch) ? 'block' : 'none';
+    const visible = titleMatch && sevMatch;
+    if (visible) shown += 1;
+    el.style.display = visible ? 'block' : 'none';
+    const entry = overview.get(el.id);
+    if (entry) entry.style.display = visible ? '' : 'none';
   });
+  document.getElementById('filterCount').textContent =
+    (search || sev !== 'All') ? `${shown} of ${blocks.length} findings` : '';
 }
 """
 
@@ -117,7 +135,7 @@ def render_html(index_content: str, findings: list[Finding], rendered: list[str]
     for finding, content in zip(findings, rendered):
         html_c = render_report_fragment(content, finding_slugs=finding_slugs)
         clean_title = html.escape(
-            " ".join([finding.title, *finding.affected()]).strip().lower(), quote=True
+            " ".join([finding.title, *finding.affected(), *finding.identifiers]).strip().lower(), quote=True
         )
         # Add an id corresponding to the slug for the anchor links
         finding_htmls.append(f'<div id="{finding.slug}" class="finding-block" data-severity="{finding.severity}" data-title="{clean_title}"><hr>\n{html_c}</div>')
@@ -138,7 +156,7 @@ def render_html(index_content: str, findings: list[Finding], rendered: list[str]
     # Inject Filter Bar
     out += """
 <div class="filter-bar">
-  <input type="text" id="searchTitle" placeholder="Search by title or location..." aria-label="Search by title or location">
+  <input type="text" id="searchTitle" placeholder="Search by title, location or ID..." aria-label="Search by title, location or ID">
   <select id="filterSeverity" aria-label="Filter by severity">
     <option value="All">All Severities</option>
     <option value="Critical">Critical</option>
@@ -147,6 +165,7 @@ def render_html(index_content: str, findings: list[Finding], rendered: list[str]
     <option value="Low">Low</option>
     <option value="Info">Info</option>
   </select>
+  <span id="filterCount" role="status"></span>
   <label for="reportTheme">Theme</label>
   <select id="reportTheme">
     <option value="system">System</option>

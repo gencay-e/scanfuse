@@ -78,7 +78,7 @@ def parse(
     baseline: Path | None = typer.Option(None, "--baseline", file_okay=True, dir_okay=False, help="Compare with a complete schema_version 2 report"),
     format_out: OutputFormat = typer.Option(
         OutputFormat.markdown, "--format-out", case_sensitive=False,
-        help="Output format. markdown also writes index.md and report.html.",
+        help="Output format. markdown writes index.md, one page per finding and report.html.",
     ),
     min_severity: Severity | None = typer.Option(
         None, "--min-severity", "-s", case_sensitive=False, help="Minimum severity to include",
@@ -97,6 +97,10 @@ def parse(
     ),
     csv_excel: bool = typer.Option(
         False, "--csv-excel", help="CSV with UTF-8 byte order mark and ';' separator, for Excel",
+    ),
+    merge_packages: bool = typer.Option(
+        False, "--merge-packages",
+        help="Merge Trivy and Grype findings for the same vulnerability in the same package",
     ),
     version: bool = typer.Option(
         False, "--version", callback=_version_callback, is_eager=True, help="Show the version and exit",
@@ -184,12 +188,12 @@ def parse(
             if is_temp:
                 os.remove(target_path)
 
-    engine.scope = engine.report_scope(host_filter, min_severity_name, config)
+    engine.scope = engine.report_scope(host_filter, min_severity_name, config, merge_packages)
 
     imported_resolved = [f for f in all_findings if f.status == "resolved"]
     all_findings = [f for f in all_findings if f.status != "resolved"]
 
-    if all_findings or imported_resolved or baseline is not None or config_error is not None or (replace and not errors):
+    if all_findings or imported_resolved or baseline is not None or config_error is not None or not errors:
         ignore_rules: list[str] = list(config.get("ignore_titles", []))
         if config_path.exists() and config_error is None:
             console.print(f"[bold blue]scanfuse[/bold blue] > Loaded {len(ignore_rules)} ignore rules from {escape(str(config_path))}")
@@ -203,11 +207,11 @@ def parse(
         # Deduplicate next so that multi-tool evidence and consolidated max severity are preserved
         from scanfuse.utils import deduplicate_findings
         original_count = len(all_findings)
-        all_findings = deduplicate_findings(all_findings)
+        all_findings = deduplicate_findings(all_findings, merge_packages)
         if len(all_findings) < original_count:
             console.print(f"[bold yellow]scanfuse[/bold yellow] > Merged {original_count} findings into {len(all_findings)}.")
         if imported_resolved:
-            imported_resolved = deduplicate_findings(imported_resolved)
+            imported_resolved = deduplicate_findings(imported_resolved, merge_packages)
 
         if config_error is None:
             all_findings = apply_overrides(all_findings, config)
@@ -222,7 +226,7 @@ def parse(
                 scope_check = ScopeCheck(engine.scope)
                 resolved = compare_baseline(
                     all_findings, baseline, complete=not errors, filter_previous=scope_previous,
-                    scope=scope_check,
+                    scope=scope_check, merge_packages=merge_packages,
                 )
                 engine.baseline_comparison = scope_check.summary()
                 note = engine.baseline_comparison["note"]
@@ -245,10 +249,8 @@ def parse(
             )
 
         all_findings = engine.filter_findings(all_findings, min_severity=min_severity_name, ignore_rules=ignore_rules)
-        if not all_findings:
+        if not all_findings and (host_filter or min_severity_name or ignore_rules):
             console.print("[yellow]No findings left after applying filters.[/yellow]")
-            if baseline is None and not engine.resolved and not errors and not replace:
-                raise typer.Exit(code=0)
 
         console.print(f"[bold blue]scanfuse[/bold blue] > Exporting {len(all_findings)} findings to {escape(output)}/")
 
@@ -273,9 +275,6 @@ def parse(
             console.print(f"[red]Error: could not write the report: {escape(str(e))}[/red]")
             raise typer.Exit(code=EXIT_INCOMPLETE)
         console.print("[green]OK[/green] Done.")
-
-    if not all_findings and not engine.resolved and not errors and baseline is None and not replace:
-        console.print("[yellow]The input contains no findings. Nothing was exported.[/yellow]")
 
     if errors:
         console.print(f"[yellow]The report is incomplete: {len(errors)} problem(s), see above.[/yellow]")

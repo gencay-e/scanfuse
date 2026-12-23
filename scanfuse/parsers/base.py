@@ -3,7 +3,7 @@ import re
 from abc import ABC, abstractmethod
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from scanfuse.models import Finding
 
@@ -205,3 +205,15 @@ class BaseParser(ABC):
         Parse the given file and return a list of Finding objects.
         Must handle malformed files gracefully and raise ValueError if the format is fundamentally wrong.
         """
+
+
+def package_name(name: str, purl: object) -> str:
+    """The name of a package as every scanner should write it. The package URL settles two cases:
+    Java (Trivy writes `group:artifact`, Grype only `artifact`) and Python (`My_Pkg`, `my-pkg`)."""
+    text = unquote(purl).split("?")[0].split("#")[0] if isinstance(purl, str) else ""
+    path = text.rpartition("@")[0] or text
+    if path.startswith("pkg:maven/"):
+        return ":".join(part for part in path.removeprefix("pkg:maven/").rsplit("/", 1) if part) or name
+    if path.startswith("pkg:pypi/"):
+        return re.sub(r"[-_.]+", "-", name).lower()
+    return name

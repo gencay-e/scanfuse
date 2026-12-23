@@ -42,9 +42,6 @@ def test_existing_qa_cases_export_without_data_loss(tmp_path, monkeypatch, forma
     result = CliRunner().invoke(app, [str(source), "-f", format_hint,
                                     "--format-out", "json", "-o", str(output)])
     assert result.exit_code == 0, result.stdout
-    if not expected:
-        assert not output.exists()
-        return
     exported = json.loads((output / "report.json").read_text(encoding="utf-8"))["findings"]
     # The CLI adds the input file to each finding and evidence item.
     assert exported == [f.model_dump() for f in mark_input(findings, source.name)]

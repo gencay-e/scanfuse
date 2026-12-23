@@ -59,7 +59,7 @@ def test_grype_field_mapping(tmp_path):
         "artifact": {"name": "demo", "version": "1.0"},
     }]})
     assert (finding.title, finding.description, finding.source_tool) == ("GHSA-aaaa-bbbb-cccc in demo", "Bad", "grype")
-    assert (finding.hosts[0].ip, finding.hosts[0].hostname) == ("local", "alpine:3.18")
+    assert (finding.hosts[0].ip, finding.hosts[0].hostname) == ("unknown", "alpine:3.18")
     assert [(e.type, e.data) for e in finding.evidence] == [("package", "demo 1.0")]
     assert finding.identifiers == ["GHSA-aaaa-bbbb-cccc", "CVE-2024-0001"]
     assert finding.references == ["https://u.test/1", "https://l.test/2"]

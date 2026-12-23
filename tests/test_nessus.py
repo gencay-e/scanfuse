@@ -31,7 +31,7 @@ def test_nessus_field_mapping(tmp_path):
     assert (finding.title, finding.severity, finding.source_tool) == ("Bad TLS", "Critical", "nessus")
     assert finding.description == "Short.\n\nLong."
     assert finding.remediation == "Upgrade."
-    assert (finding.cvss_score, finding.cvss_vector) == (9.3, "CVSS2#AV:N/AC:M/Au:N/C:C/I:C/A:C")
+    assert (finding.cvss_score, finding.cvss_vector) == (9.8, "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")
     assert finding.port == "443/tcp"
     assert [(h.ip, h.hostname, h.os) for h in finding.hosts] == [("192.0.2.5", "web.test", "Linux Kernel 5.4")]
     assert [(e.type, e.data) for e in finding.evidence] == [

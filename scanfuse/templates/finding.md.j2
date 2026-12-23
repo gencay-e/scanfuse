@@ -48,7 +48,9 @@
 {% for s in finding.sources %}
 
 ### {{ s.source_tool | md }}
-
+{% if s.title != finding.title %}
+**Title**: {{ s.title | md }}
+{% endif %}
 **Severity**: {{ s.severity | md }}{% if s.cvss_score is not none %}, **CVSS Score**: {{ s.cvss_score }}{% if s.cvss_vector %} ({{ s.cvss_vector | md }}){% endif %}{% endif %}
 
 {{ s.description | mdtext }}

@@ -9,6 +9,8 @@ from scanfuse.models import Finding
 from scanfuse.publish import OutputExistsError
 from scanfuse.reporters.markdown import INCOMPLETE_WARNING, incomplete_detail
 
+_SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
+
 
 def _exists_message(target: Path) -> str:
     return (
@@ -78,7 +80,7 @@ def export_pdf(
     pdf.set_font(font_name, size=10)
     pdf.cell(35, 7, s("Severity"), border=1)
     pdf.cell(35, 7, s("Count"), border=1, new_x="LMARGIN", new_y="NEXT")
-    for severity in ("Critical", "High", "Medium", "Low", "Info"):
+    for severity in _SEVERITIES:
         pdf.cell(35, 7, s(severity), border=1)
         pdf.cell(35, 7, str(counts.get(severity, 0)), border=1, new_x="LMARGIN", new_y="NEXT")
     if errors:
@@ -100,7 +102,7 @@ def export_pdf(
         for item in resolved:
             pdf.multi_cell(0, 5, s(f"- {item.title} ({item.severity})"), new_x="LMARGIN", new_y="NEXT")
     pdf.set_auto_page_break(auto=True, margin=15)
-    for finding in findings:
+    for finding in sorted(findings, key=lambda f: _SEVERITIES.index(f.severity)):
         pdf.add_page()
         pdf.set_font(font_name, size=16)
         pdf.multi_cell(0, 10, s(finding.title), new_x="LMARGIN", new_y="NEXT")

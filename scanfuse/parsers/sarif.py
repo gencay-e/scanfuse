@@ -12,6 +12,8 @@ from scanfuse.parsers.base import (
     PartialImportError,
     as_dict,
     clean_ids,
+    cve_ids,
+    cwe_ids_from_text,
     extract_urls,
     positive_int,
 )
@@ -324,7 +326,15 @@ class SarifParser(BaseParser):
                     "\n".join(str(ref) for ref in reference_values),
                 )
                 identifiers = clean_ids(rule_id)
-                identifiers.extend(clean_ids(as_dict(rule.get("properties")).get("cwe")))
+                identifiers.extend(clean_ids(rule_properties.get("cwe")))
+                # CodeQL ("external/cwe/cwe-079"), Semgrep ("CWE-79: ...") and others name CWE and CVE
+                # ids in the tags, and container scanners a CVE inside the rule id.
+                tags = [tag for source in (rule_properties, as_dict(result.get("properties")))
+                        if isinstance(source.get("tags"), list) for tag in source["tags"]]
+                known = {identifier.upper() for identifier in identifiers}
+                for identifier in dict.fromkeys([*cve_ids([rule_id, *tags]), *cwe_ids_from_text(*tags)]):
+                    if identifier not in known:
+                        identifiers.append(identifier)
                 findings.append(Finding(
                     status=finding_status,
                     title=title,

@@ -70,6 +70,11 @@ class SemgrepParser(BaseParser):
             if findings:
                 raise PartialImportError("Semgrep 'errors' must be a list", findings)
             raise ValueError("Semgrep 'errors' must be a list")
+        # A file parsed only in part is normal for a completed scan. A timeout or syntax error means
+        # that code was not checked, also at level "warn": without a notice, --baseline would call
+        # the findings in it resolved.
+        if isinstance(raw_errors, list):
+            raw_errors = [error for error in raw_errors if not _is_partial_parsing(error)]
         if isinstance(raw_errors, list) and raw_errors:
             first = raw_errors[0]
             if isinstance(first, dict):
@@ -80,3 +85,13 @@ class SemgrepParser(BaseParser):
         if parse_errors:
             raise PartialImportError("; ".join(dict.fromkeys(parse_errors)), findings)
         return findings
+
+
+def _is_partial_parsing(error: object) -> bool:
+    """Semgrep writes the type as "PartialParsing" or ["PartialParsing", [locations]]."""
+    if not isinstance(error, dict) or str(error.get("level")).lower() == "error":
+        return False
+    kind = error.get("type")
+    if isinstance(kind, list) and kind:
+        kind = kind[0]
+    return str(kind).replace(" ", "").lower() == "partialparsing"

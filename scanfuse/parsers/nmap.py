@@ -178,6 +178,20 @@ class NmapParser(BaseParser):
 
                     host_elem.clear()
                     root.clear()
+                elif event == "end" and host_elem.tag in ("prescript", "postscript"):
+                    # Scripts that run before or after all hosts, such as broadcast-dhcp-discover.
+                    phase = "Pre-Scan" if host_elem.tag == "prescript" else "Post-Scan"
+                    for script in host_elem.findall("script"):
+                        script_id, script_output = _script_result(script)
+                        if script_output:
+                            findings.append(Finding(
+                                title=f"{phase} Script: {script_id or 'unknown'}",
+                                severity="Info",
+                                description=f"The Nmap script {script_id or 'unknown'} returned a result for the whole scan.",
+                                hosts=[Host(ip="unknown")],
+                                evidence=[Evidence(type="scan-script", data=script_output.strip())],
+                                source_tool="nmap",
+                            ))
 
         except ET.ParseError as e:
             message = f"Invalid XML in {file_path}: {e}"

@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
 SEVERITY_RANK = {name: len(SEVERITIES) - i for i, name in enumerate(SEVERITIES)}
@@ -207,6 +207,9 @@ MERGE_RULE = (
 )
 
 
+PACKAGE_MERGE_RULE = "same vulnerability in the same package (--merge-packages)"
+
+
 class MergeExplanation(BaseModel):
     """Why findings were merged and which merged report each summary value comes from."""
     rule: str = MERGE_RULE
@@ -257,6 +260,10 @@ class Finding(BaseModel):
         exclude_if=lambda value: value is None,
         description="Merge rule and the origin of severity and CVSS. Only on merged findings.",
     )
+
+    # Set by the Trivy and Grype parsers for a vulnerable package, for --merge-packages. Not exported.
+    _package: str | None = PrivateAttr(default=None)
+    _reported_title: str | None = PrivateAttr(default=None)
 
     def merge_lines(self) -> list[str]:
         """The merge explanation as short lines for the detail reports. Empty if not merged."""

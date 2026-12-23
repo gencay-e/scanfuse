@@ -14,6 +14,28 @@ from scanfuse.parsers.base import (
     extract_urls,
 )
 
+_COMPLIANCE = "{http://www.nessus.org/cm}compliance-"
+
+# Score and vector elements per CVSS version, newest first.
+_CVSS_FIELDS = (("cvss4_base_score", "cvss4_vector"), ("cvss3_base_score", "cvss3_vector"),
+                ("cvss_base_score", "cvss_vector"))
+
+
+def _select_nessus_cvss(item: ET.Element) -> tuple[float | None, str | None]:
+    """The newest CVSS version with a valid score, with the vector of the same version. Without
+    any valid score, the vector of the newest version."""
+    fallback_vector: str | None = None
+    for score_tag, vector_tag in _CVSS_FIELDS:
+        vector = item.findtext(vector_tag, default="").strip() or None
+        try:
+            score = float(item.findtext(score_tag, default=""))
+        except ValueError:
+            score = math.nan
+        if math.isfinite(score) and 0.0 <= score <= 10.0:
+            return score, vector
+        fallback_vector = fallback_vector or vector
+    return None, fallback_vector
+
 
 class NessusParser(BaseParser):
     def parse(self, file_path: str) -> list[Finding]:
@@ -83,21 +105,20 @@ class NessusParser(BaseParser):
                         sev_num = item.get("severity", "0")
                         severity = severity_map.get(sev_num, "Info")
 
-                        name = item.get("pluginName", "Unknown Plugin")
+                        # Every check of a compliance scan has the same plugin name and id.
+                        check = item.findtext(f"{_COMPLIANCE}check-name", default="").strip()
+                        name = check or item.get("pluginName", "Unknown Plugin")
 
                         description = item.findtext("description", default="").strip()
                         synopsis = item.findtext("synopsis", default="").strip()
                         if synopsis and synopsis not in description:
                             description = f"{synopsis}\n\n{description}".strip()
-                        solution = item.findtext("solution", default="").strip()
+                        solution = (item.findtext("solution", default="").strip()
+                                    or item.findtext(f"{_COMPLIANCE}solution", default="").strip())
                         if solution.lower() in ("n/a", "none", "na"):
                             solution = ""
                         plugin_output = item.findtext("plugin_output", default="").strip()
-                        cvss = item.findtext("cvss_base_score", default="").strip()
-                        cvss_vector = item.findtext("cvss_vector", default="").strip()
-                        if not cvss:  # newer plugins only carry CVSS v3
-                            cvss = item.findtext("cvss3_base_score", default="").strip()
-                            cvss_vector = item.findtext("cvss3_vector", default="").strip()
+                        cvss_val, cvss_vector = _select_nessus_cvss(item)
 
                         evidence_list = []
 
@@ -113,18 +134,20 @@ class NessusParser(BaseParser):
                         if plugin_output:
                             evidence_list.append(Evidence(type="plugin-output", data=plugin_output))
 
-                        try:
-                            cvss_val = float(cvss) if cvss else None
-                            if cvss_val is not None and (not math.isfinite(cvss_val) or cvss_val < 0.0 or cvss_val > 10.0):
-                                cvss_val = None
-                        except (ValueError, TypeError):
-                            cvss_val = None
+                        compliance = [
+                            f"{label}: {value}"
+                            for label, tag in (("Result", "result"), ("Actual value", "actual-value"),
+                                               ("Policy value", "policy-value"), ("Info", "info"))
+                            if (value := item.findtext(_COMPLIANCE + tag, default="").strip())
+                        ]
+                        if compliance:
+                            evidence_list.append(Evidence(type="compliance", data="\n".join(compliance)))
 
                         plugin_id = item.get("pluginID")
                         identifiers = clean_ids(
                             f"nessus-plugin:{plugin_id}" if plugin_id else None,
                             cve_ids([c.text for c in item.findall("cve")]),
-                            cwe_id(item.findtext("cwe")),
+                            [cwe_id(c.text) for c in item.findall("cwe")],
                         )
 
                         finding = Finding(
@@ -133,7 +156,7 @@ class NessusParser(BaseParser):
                             description=description,
                             remediation=solution if solution else None,
                             cvss_score=cvss_val,
-                            cvss_vector=cvss_vector if cvss_vector else None,
+                            cvss_vector=cvss_vector,
                             hosts=hosts,
                             evidence=evidence_list,
                             source_tool="nessus",

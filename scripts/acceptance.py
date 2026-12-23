@@ -237,12 +237,7 @@ def s04(ctx: Context) -> None:
     ctx.check("failed run: finding_count", status.get("finding_count"), 0)
     ctx.check("failed run: has errors", bool(status.get("errors")), True)
     ctx.check("failed run: CSV rows", ctx.csv_rows("bad/report.csv"), [])
-    # Without --replace a clean run with zero findings exports nothing (cli.py: "Nothing was
-    # exported"); with --replace it writes the empty report and its status file.
-    output = ctx.run(empty, "-f", "sarif", "--format-out", "csv", "-o", "plain")
-    ctx.check_in("clean run without --replace: console", "Nothing was exported.", output)
-    ctx.check("clean run without --replace: files written", (ctx.dir / "plain").exists(), False)
-    ctx.run(empty, "-f", "sarif", "--format-out", "csv", "-o", "ok", "--replace")
+    ctx.run(empty, "-f", "sarif", "--format-out", "csv", "-o", "ok")
     status = ctx.json("ok/report.csv.status.json")
     ctx.check("clean run: schema_version, complete, finding_count, errors",
               [status.get("schema_version"), status.get("complete"), status.get("finding_count"), status.get("errors")],

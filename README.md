@@ -11,7 +11,7 @@ pipx install scanfuse
 scanfuse nmap.xml nuclei.json zap.xml -o report   # then open report/report.html
 ```
 
-Findings merge only when title, identifiers, port, and location match (see [Deduplication](#deduplication-and-filter-order)). Two tools that name the same issue differently stay two findings.
+Findings merge only when title, identifiers, port, and location match (see [Deduplication](#deduplication-and-filter-order)). Two tools that name the same issue differently stay two findings; for Trivy and Grype, `--merge-packages` joins them.
 
 <img alt="Scan files from Nmap, Nuclei, ZAP, Burp, Nessus, Trivy, SARIF, Semgrep, Grype, Nikto, and testssl.sh go into scanfuse, which outputs index.md, report.html, report.json, report.csv, report.sarif, or report.pdf" src="https://raw.githubusercontent.com/gencay-e/scanfuse/main/docs/images/scanfuse-flow.svg" width="900">
 
@@ -77,6 +77,7 @@ Pass one or more scan files, or `-` to read standard input. Format detection (`-
 | `-t`, `--template-dir` | Custom template folder with `finding.md.j2` and/or `index.md.j2`. Missing templates fall back to built-in defaults. |
 | `--replace` | Overwrite an existing report in the output directory and prune untouched stale files tracked in the manifest. |
 | `--csv-excel` | Write `report.csv` with a UTF-8 BOM and `;` separator for Excel in semicolon locales. |
+| `--merge-packages` | Merge Trivy and Grype findings for the same vulnerability in the same package (see [Trivy and Grype](#trivy-and-grype)). Off by default. |
 | `--version` | Show the installed version and exit. |
 
 ### Input formats
@@ -84,16 +85,20 @@ Pass one or more scan files, or `-` to read standard input. Format detection (`-
 | `-f` | Supported formats and parser behavior |
 |---|---|
 | `nmap` | Nmap XML, including service CPE IDs and highest-accuracy OS guesses. |
-| `nuclei` | Nuclei JSON and JSONL. Retains per-URL paths and queries in `observations`. |
+| `nuclei` | Nuclei JSON and JSONL. Retains per-URL paths and queries in `observations`, and matcher names and extracted values as `matcher` evidence. |
 | `zap` | OWASP ZAP XML (1.x and 2.x), including `param`, `attack`, `otherinfo`, CWE, and WASC IDs. |
 | `burp` | Burp Suite XML issues export, preserving HTTP request/response evidence and classifications. |
 | `nessus` | Tenable `.nessus` XML (IPv4 and IPv6 addresses, CVSS scores, and plugin IDs). |
-| `trivy` | Trivy JSON object and legacy list reports (vulnerabilities and misconfigurations). Misconfigurations and secrets with a `StartLine` keep their `Target` file and lines in an observation's `physical_location`. CVSS as described in [CVSS selection](#cvss-selection-for-grype-and-trivy). Assets as described in [Trivy assets](#trivy-assets). |
+| `trivy` | Trivy JSON object and legacy list reports, and `trivy k8s` reports (vulnerabilities, misconfigurations, secrets and licenses; in Kubernetes reports the asset is `namespace/kind/name`). Misconfigurations and secrets with a `StartLine` keep their `Target` file and lines in an observation's `physical_location`. CVSS as described in [CVSS selection](#cvss-selection-for-grype-and-trivy). Assets as described in [Trivy assets](#trivy-assets). |
 | `sarif` | SARIF 2.1.0 (CodeQL, Semgrep `--sarif`, and others). Uses rule title/name as title and `path:line` as location. File locations (artifact URI, `uriBaseId` with its base URI, and region) are kept in the observation's `physical_location`; URL artifacts (`http`, `https`) are hosts, not files. Logical locations (`fullyQualifiedName`, `name`, `kind`) are kept in the observation's `logical_locations`, also when the result has a file location; their names are then added to the location in brackets, for example `src/shop/cart.py:42 [shop.cart.Cart.checkout]`, so results in different functions on the same line stay separate. Without a file location, the logical names are the location. |
 | `semgrep` | Semgrep `--json`, retaining CWE/CVE metadata and `path:line` locations. The file, start line and column, and end line and column are kept in the observation's `physical_location`, shown in the detail report (for example `src/demo.py:5 (line 5, column 2 to line 5, column 9)`), and written to the SARIF export. Two hits of one rule on the same line in different columns are separate findings. |
 | `grype` | Grype `-o json`. CVSS as described in [CVSS selection](#cvss-selection-for-grype-and-trivy). |
 | `nikto` | Nikto JSON (host lists or nested wrapper objects), XML, and CSV, keeping HTTP methods and URLs with query strings. |
 | `testssl` | testssl.sh `--jsonfile` and `--jsonfile-pretty`. Skips non-finding statuses (`OK`, `INFO`, `DEBUG`, `NONE`, `WARN`, `WARNING`); stops with an import error on `FATAL`. |
+
+### What is not imported
+
+Some fields stay in the original file only: Nuclei interaction and fuzzing data, ZAP requests and responses of "XML plus" reports, Semgrep fixes and code lines, SARIF code flows, Semgrep warnings about files it parsed only in part, the references of Nessus compliance checks, and the CVSS of Grype's related vulnerabilities. Suppressed SARIF results are imported like active ones. Keep the scanner files next to the report.
 
 ### CVSS selection for Grype and Trivy
 
@@ -163,6 +168,22 @@ Merged findings preserve every host, observation, and raw evidence entry (tagged
 
 Every export names the tool and the hosts of each evidence entry: JSON and SARIF in the `source` and `hosts` fields, the CSV `Evidence` column in the header of each entry (for example `http-request (Source: nuclei; Hosts: 192.0.2.11 (alpha.example.test)):`), and Markdown, HTML, and PDF in a `Source: ...; Hosts: ...` line next to the evidence. Evidence that several hosts share lists all of them. Evidence of a finding with a single host belongs to that host. Evidence that cannot be attributed to one host reads `Hosts: unknown`.
 
+### Trivy and Grype
+
+Trivy and Grype name the same vulnerability differently, so by default it stays two findings. With `--merge-packages` it becomes one:
+
+```bash
+trivy image -f json -o trivy.json alpine:3.10
+grype alpine:3.10 -o json > grype.json
+scanfuse trivy.json grype.json --merge-packages -o report
+```
+
+* Package findings of both tools get the title `<id> in <package>`, for example `CVE-2021-36159 in apk-tools`. They merge when id and package name are equal. The id is the CVE if the finding has exactly one, otherwise the id of the scanner.
+* Severity, title and text of each tool stay under **Reported by**.
+* As for every other finding, the host is not part of the comparison, and neither is the installed version: one finding lists every image and version, with the evidence of each.
+* Use the option for the baseline and the retest, or for neither. Otherwise the scopes differ, see [Retest baseline comparison](#retest-baseline-comparison---baseline).
+* It does not apply to SARIF exports of Trivy or Grype.
+
 Processing order:
 
 1. `--host` filter on raw parsed findings (dropping non-matching observations and attributed evidence so merged scores reflect only selected hosts).
@@ -181,7 +202,7 @@ Processing order:
 ```json
 {
   "schema_version": 2,
-  "tool_version": "1.3.1",
+  "tool_version": "1.4.0",
   "complete": true,
   "scope": {
     "scanner_families": ["zap"],

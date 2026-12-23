@@ -78,10 +78,15 @@ def test_report_browser_controls_and_untrusted_input(tmp_path):
             for scheme, expected in [("dark", "rgb(13, 17, 23)"), ("light", "rgb(255, 255, 255)")]:
                 page.emulate_media(color_scheme=scheme)
                 assert page.locator("body").evaluate("element => getComputedStyle(element).backgroundColor") == expected
+            overview = page.locator('li:visible > a[href^="#"]')
+            assert overview.count() == 2
             page.select_option("#filterSeverity", "High")
             assert page.locator(".finding-block:visible").count() == 1
+            assert overview.count() == 1
+            assert page.locator("#filterCount").inner_text() == "1 of 2 findings"
             page.fill("#searchTitle", "missing")
             assert page.locator(".finding-block:visible").count() == 0
+            assert overview.count() == 0
             page.fill("#searchTitle", "Unsafe")
             assert page.locator(".finding-block:visible").count() == 1
             assert requests == []

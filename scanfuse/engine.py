@@ -154,6 +154,7 @@ class ScanfuseEngine:
         ("issues", "burp"),
         ("NessusClientData_v2", "nessus"),
         ("niktoscan", "nikto"),
+        ("niktoscans", "nikto"),
     )
 
     @staticmethod
@@ -163,6 +164,9 @@ class ScanfuseEngine:
                 raw_bytes = bf.read(ScanfuseEngine._DETECT_BYTES)
         except OSError as e:
             raise ValueError(f"Could not read {file_path}: {e}")
+
+        if not raw_bytes.strip():
+            raise ValueError(f"{file_path} is empty. If the scan found nothing, name its format with --format.")
 
         # A file longer than the probe can be cut inside a UTF-8 character.
         try:
@@ -220,7 +224,7 @@ class ScanfuseEngine:
                     isinstance(item, dict) and "vulnerability" in item for item in matches
                 )):
                     return "grype"
-                if "SchemaVersion" in data:
+                if "SchemaVersion" in data or "ClusterName" in data:
                     return "trivy"
                 if isinstance(data.get("vulnerabilities"), list) and any(
                     key in data for key in ("host", "ip", "port", "banner")
@@ -323,13 +327,13 @@ class ScanfuseEngine:
         return new_filtered
 
     def report_scope(self, host_filter: str | None = None, min_severity: str | None = None,
-                     config: dict[str, Any] | None = None) -> dict[str, Any]:
+                     config: dict[str, Any] | None = None, merge_packages: bool = False) -> dict[str, Any]:
         """The scope of this run as stored in report.json and compared with a baseline."""
         return {
             "scanner_families": sorted(self.scanner_families),
             "host_filter": host_filter.lower() if host_filter else None,
             "min_severity": min_severity,
-            "config_fingerprint": config_fingerprint(config or {}),
+            "config_fingerprint": config_fingerprint(config or {}, merge_packages),
         }
 
     def filter_findings(self, findings: list[Finding], min_severity: str | None = None, ignore_rules: list[str] | None = None) -> list[Finding]:

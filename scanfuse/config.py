@@ -89,10 +89,12 @@ def load_config(path: str | Path = ".scanfuse.yaml") -> dict[str, Any]:
     return validate_config(value)
 
 
-def config_fingerprint(config: dict[str, Any]) -> str:
+def config_fingerprint(config: dict[str, Any], merge_packages: bool = False) -> str:
     """SHA-256 of the validated `ignore_titles`, `overrides` and `exclusions` as canonical JSON
-    (sorted keys, no spaces). These are the configuration settings that change findings."""
-    canonical = json.dumps(validate_config(config), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    (sorted keys, no spaces). These are the configuration settings that change findings.
+    --merge-packages changes findings too, so it is included when it is on."""
+    settings = {**validate_config(config), **({"merge_packages": True} if merge_packages else {})}
+    canonical = json.dumps(settings, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 

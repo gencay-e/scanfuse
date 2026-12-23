@@ -26,6 +26,27 @@ def _request_method(attribute: str | None, request: str) -> str | None:
     return match.group(1).upper() if match else None
 
 
+_EXTRA_EVIDENCE = ("issueDetailItems", "collaboratorEvent", "infiltratorEvent", "staticAnalysis", "dynamicAnalysis")
+
+
+def _element_text(element: ET.Element) -> str:
+    """`name: text` of every descendant with text, one per line. Base64 content is decoded."""
+    lines = []
+    for child in element.iter():
+        value = (child.text or "").strip()
+        if not value:
+            continue
+        if child.get("base64") == "true":
+            try:
+                value = base64.b64decode("".join(value.split()), validate=True).decode("utf-8", errors="replace")
+            except (binascii.Error, ValueError):
+                pass
+        elif child.tag == "issueDetailItem":  # the only HTML field; a proof of concept must stay as it is
+            value = html_to_text(value)
+        lines.append(f"{child.tag}: {value}")
+    return "\n".join(lines)
+
+
 class BurpParser(BaseParser):
     def parse(self, file_path: str) -> list[Finding]:
         findings = []
@@ -140,6 +161,13 @@ class BurpParser(BaseParser):
 
                         if text.strip():
                             evidence_list.append(Evidence(type="http-request", data=text.strip()))
+
+                    # The proof of out-of-band, DOM and grouped issues is not in <requestresponse>.
+                    for tag in _EXTRA_EVIDENCE:
+                        for extra in issue_elem.findall(tag):
+                            text = _element_text(extra)
+                            if text:
+                                evidence_list.append(Evidence(type="burp-details", data=f"{tag}:\n{text}"))
 
                     type_id = issue_elem.findtext("type", default="").strip()
                     references_html = issue_elem.findtext("references", default="")

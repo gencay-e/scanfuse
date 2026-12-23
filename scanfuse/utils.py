@@ -1,6 +1,7 @@
 import re
 
 from scanfuse.models import (
+    PACKAGE_MERGE_RULE,
     CvssOrigin,
     Evidence,
     Finding,
@@ -114,10 +115,38 @@ _Regions = frozenset[tuple[str | None, str | None, tuple[int | None, ...]]]
 _Identity = tuple[str, frozenset[str], frozenset[str], str | None, _Place, _Regions]
 
 
-def _identity(f: Finding, regions: bool = True, logical: bool = True) -> _Identity:
+_CVE = re.compile(r"CVE-\d{4}-\d{4,}", re.IGNORECASE)
+
+
+def _package_vulnerability(f: Finding) -> str | None:
+    """The id in the title `<id> in <package>` that --merge-packages gives, or None."""
+    first, _, rest = f.title.partition(" in ")
+    return first if rest and first in f.identifiers else None
+
+
+def name_by_package(findings: list[Finding]) -> list[Finding]:
+    """For --merge-packages: give Trivy and Grype package findings the title `<id> in <package>`,
+    with the CVE as the id if the finding has exactly one, else the id the scanner gave."""
+    result = []
+    for finding in findings:
+        if finding._package and finding.identifiers:
+            cves = [i for i in finding.identifiers if _CVE.fullmatch(i)]
+            title = f"{cves[0] if len(cves) == 1 else finding.identifiers[0]} in {finding._package}"
+            if title != finding.title:
+                reported = finding.title
+                finding = finding.model_copy(update={"title": title})
+                finding._reported_title = reported
+        result.append(finding)
+    return result
+
+
+def _identity(f: Finding, regions: bool = True, logical: bool = True, packages: bool = False) -> _Identity:
     """The merge identity. Without `regions`, line and column ranges of file locations are left
     out; without `logical`, the SARIF logical names in brackets after a location are. The
-    baseline comparison uses this for reports that recorded neither."""
+    baseline comparison uses this for reports that recorded neither. With `packages`, the title
+    alone identifies a package finding: the tools give different further ids (GHSA, CWE)."""
+    if packages and _package_vulnerability(f):
+        return (f.title.strip().casefold(), frozenset(), frozenset(), f.port, f.places(logical), frozenset())
     return (f.title.strip().casefold(), _global_ids(f), _nonlocal_ids(f), f.port, f.places(logical),
             f.regions(logical) if regions else frozenset())
 
@@ -168,7 +197,7 @@ def _compatible(group_ids: _SourceIds, f: Finding) -> bool:
 
 def _record(f: Finding) -> SourceRecord:
     return SourceRecord(
-        source_tool=f.source_tool, title=f.title, severity=f.severity,
+        source_tool=f.source_tool, title=f._reported_title or f.title, severity=f.severity,
         cvss_score=f.cvss_score, cvss_vector=f.cvss_vector, description=f.description,
         remediation=f.remediation, identifiers=list(f.identifiers), port=f.port,
         hosts=[h.model_copy() for h in f.hosts], references=list(f.references),
@@ -184,7 +213,7 @@ def _merge_os(existing: str | None, new: str | None) -> str | None:
     return f"{existing} / {new}"
 
 
-def deduplicate_findings(findings: list[Finding]) -> list[Finding]:
+def deduplicate_findings(findings: list[Finding], packages: bool = False) -> list[Finding]:
     """
     Merge findings that are the same finding reported more than once.
 
@@ -201,13 +230,18 @@ def deduplicate_findings(findings: list[Finding]) -> list[Finding]:
     tool that reported it. The description, remediation, severity and CVSS data of every
     original finding stay available in `sources`. The input objects are not modified. The order
     follows the first occurrence of each finding.
+
+    With `packages` (--merge-packages), Trivy and Grype findings for the same vulnerability in the
+    same package are the same finding, whatever title and further ids the tools give.
     """
+    if packages:
+        findings = name_by_package(findings)
     # Group allocation must not depend on which tool's finding happened to arrive first:
     # a finding from a second tool can otherwise join either of two same-tool id groups.
     buckets: dict[_Identity, list[tuple[int, Finding]]] = {}
     for index, finding in enumerate(findings):
         f = with_host_observations(finding)
-        buckets.setdefault(_identity(f), []).append((index, f))
+        buckets.setdefault(_identity(f, packages=packages), []).append((index, f))
 
     groups: list[tuple[int, Finding, list[Finding]]] = []
     for bucket in buckets.values():
@@ -234,7 +268,25 @@ def deduplicate_findings(findings: list[Finding]) -> list[Finding]:
             groups.append((first_index, merged, originals))
 
     groups.sort(key=lambda group: group[0])
+    if packages:
+        return [_explain_package(finding, originals) for _index, finding, originals in groups]
     return [finding for _index, finding, _originals in groups]
+
+
+def _explain_package(finding: Finding, originals: list[Finding]) -> Finding:
+    """Keep what the common title of a package finding would hide."""
+    vulnerability = _package_vulnerability(finding)
+    if vulnerability is None:
+        return finding
+    if finding.merge is not None:
+        finding.merge.rule = PACKAGE_MERGE_RULE
+        finding.merge.key.identifiers = [vulnerability]
+        # Grype often has no text for a distribution package; the longest one says most.
+        finding.description = max((f.description for f in originals), key=lambda text: (len(text), text))
+    elif finding._reported_title and finding._reported_title not in finding.description:
+        text = f"{finding._reported_title}\n\n{finding.description}".strip()
+        finding = finding.model_copy(update={"description": text})
+    return finding
 
 
 def _merge_group(originals: list[Finding]) -> Finding:

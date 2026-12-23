@@ -229,7 +229,8 @@ def test_host_filter_runs_before_merging_so_severity_comes_from_the_selected_hos
         result = run("--host", "10.0.0.1", "--min-severity", "High", "--format-out", fmt, "-o", str(out))
         assert result.exit_code == 0, result.stdout
         assert "No findings left" in result.stdout
-        assert not out.exists() or not any(out.iterdir())
+        assert "Exporting 0 findings" in result.stdout
+        assert any(out.iterdir())
 
     for fmt, name in (("json", "report.json"), ("csv", "report.csv"), ("markdown", "index.md"),
                       ("sarif", "report.sarif")):

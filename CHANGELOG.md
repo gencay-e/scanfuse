@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.4.0 (2026-12-23)
+
+One new option and many import fixes. Reports from the affected scans were incomplete or wrong; create them again.
+
+### Added
+
+* `--merge-packages` merges Trivy and Grype findings for the same vulnerability in the same package. Off by default.
+
+### Upgrade notes
+
+* The merge identity of Nessus compliance checks and of SARIF findings with CWE or CVE ids in their tags changed, as did that of Nessus plugins with several CWE ids. The first `--baseline` comparison with an older report lists them as new and the old ones as resolved.
+* Grype images no longer have the IP `local`: a `--host local` filter or a `host: local` rule no longer matches them, use the image name.
+* A scan without findings now also writes a report. Without `--replace`, an existing report in the output directory stops the run with exit code 2, as for any other scan.
+
+### Fixed
+
+* **Trivy Kubernetes:** JSON reports of `trivy k8s` could not be imported. They are now detected and read (`--report all` and `--report summary`, also the layout of older Trivy versions), with `namespace/kind/name` as the asset. A resource that Trivy could not scan marks the report as incomplete.
+* **Trivy licenses:** Results of `--scanners license` were dropped. Each one is now a finding `License <name> in <package>`. Trivy's `CryptoFindings` are not supported and mark the report as incomplete.
+* **Nuclei:** The matcher name, extractor name and extracted values were dropped. Results with `matcher-status: false` (written by `-matcher-status` for templates that did not match) are no longer imported as findings. Results of one template at the same URL, such as `http-missing-security-headers`, still merge into one finding, but its evidence now names each match.
+* **Nessus CVSS:** The newest CVSS version wins (v4, v3, v2), with the vector of the same version. Before, a v2 score hid the v3 score of the same plugin.
+* **Nessus compliance:** Every check of a compliance scan merged into one finding named after the plugin. Each check is now its own finding with its result, actual value and policy value.
+* **Nmap:** Results of pre-scan and post-scan scripts, such as `broadcast-dhcp-discover`, were dropped. Each one is now an Info finding.
+* **Burp:** Collaborator and Infiltrator events, static and dynamic analysis and issue detail items were dropped. They are now evidence.
+* **SARIF:** CWE and CVE ids in `tags` (CodeQL, Semgrep and others) and CVE ids inside a rule id are now identifiers.
+* **Semgrep:** A file that Semgrep parsed only in part no longer marks the report as incomplete. Such reports were also refused as `--baseline`. Timeouts and syntax errors still do, because that code was not checked.
+* **Grype and Trivy:** The path of the affected package is now part of the evidence, as is the message of a Trivy misconfiguration.
+* **Nessus:** All CWE ids of a plugin are imported, not only the first.
+* **Empty files:** An empty Nuclei file (nothing matched) is accepted with `-f nuclei`. Automatic detection now says that the file is empty.
+* **HTML report:** The search also finds CVE and other ids. The search and the severity filter also apply to the findings overview and show how many findings match.
+* **PDF report:** Findings are ordered by severity.
+* **Grype:** With several images in one report, evidence of every image was attributed to the first one. The asset now has the IP `unknown` instead of `local`, as for Trivy. A scan of the current directory is named `filesystem`.
+* **Nikto:** XML reports with the root element `<niktoscans>` were rejected.
+
 ## 1.3.1 (2026-12-22)
 
 * **Nmap host scripts:** Results of host scripts such as `smb-vuln-ms17-010` were dropped without a message. Each one is now an Info finding `Host Script: <id>` with the script output as evidence. The severity stays Info even if the output says `VULNERABLE`, as for port scripts.
