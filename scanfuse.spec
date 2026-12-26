@@ -12,7 +12,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=["mypy", "hypothesis", "pytest", "_pytest", "setuptools", "attr", "attrs", "packaging"],
     noarchive=False,
     optimize=0,
 )

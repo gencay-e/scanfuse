@@ -38,7 +38,9 @@ The remote Terminal Services service is not configured to use strong cryptograph
 Using weak cryptography with this service may allow an attacker to eavesdrop on the communications more easily and obtain screenshots and/or keystrokes.
 
 
-**Remediation**: Change RDP encryption level to one of :
+**Remediation**:
+
+Change RDP encryption level to one of :
 
 3. High
 
@@ -56,7 +58,9 @@ The remote Terminal Services service is not configured to use strong cryptograph
 Using weak cryptography with this service may allow an attacker to eavesdrop on the communications more easily and obtain screenshots and/or keystrokes.
 
 
-**Remediation**: Change RDP encryption level to one of :
+**Remediation**:
+
+Change RDP encryption level to one of :
 
 3. High
 

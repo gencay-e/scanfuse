@@ -98,17 +98,27 @@ def config_fingerprint(config: dict[str, Any], merge_packages: bool = False) -> 
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def is_excluded(finding: Finding, config: dict[str, Any]) -> bool:
+    return any(_matches(finding, rule) for rule in config.get("exclusions", []))
+
+
 def apply_overrides(findings: list[Finding], config: dict[str, Any]) -> list[Finding]:
+    """Apply `exclusions` and `overrides`. Run this before merging: a rule for one host or tool
+    must not change what the finding says about the others.
+
+    A finding that already covers several hosts, places or tools (from a baseline, or one alert
+    with many URLs) is excluded, or gets another severity, only if the rule matches all of them."""
     config = validate_config(config)
     result: list[Finding] = []
     for finding in findings:
-        if any(_matches(finding, rule) for rule in config["exclusions"]):
+        if is_excluded(finding, config):
             continue
         copy = finding.model_copy(deep=True)
         for rule in config["overrides"]:
             if not _matches(copy, rule):
                 continue
             if "severity" in rule:
+                copy._reported_severity = copy._reported_severity or copy.severity
                 copy.severity = rule["severity"]
                 if copy.merge is not None:
                     copy.merge.severity = SeverityOrigin(value=copy.severity, source_tool="configuration override")
@@ -124,6 +134,12 @@ def _text_matches(actual: str, pattern: str, *, insensitive: bool = True) -> boo
     return fnmatchcase(actual, pattern) if any(c in pattern for c in "*?[") else pattern in actual
 
 
+def _bare_host(name: str) -> str:
+    """In lower case and without the brackets of an IPv6 address (`[2001:db8::1]`)."""
+    name = name.strip().casefold()
+    return name[1:-1] if name.startswith("[") and name.endswith("]") and ":" in name else name
+
+
 def _matches(finding: Finding, rule: dict[str, Any]) -> bool:
     if "cve" in rule and not any(str(rule["cve"]).casefold() == ident.casefold() for ident in finding.identifiers):
         return False
@@ -136,18 +152,24 @@ def _matches(finding: Finding, rule: dict[str, Any]) -> bool:
             pass
         elif wanted != actual:
             return False
-    if "host" in rule and not any(fnmatchcase(host.ip.casefold(), str(rule["host"]).casefold()) or
-                                  fnmatchcase((host.hostname or "").casefold(), str(rule["host"]).casefold())
-                                  for host in finding.hosts):
+    # A Nessus finding lists the IPv4 and IPv6 address of one host. Other findings with several
+    # hosts were merged earlier: the rule must fit every host.
+    one_host = finding.source_tool == "nessus" and not finding.sources
+    wanted_host = _bare_host(str(rule.get("host", "")))
+    if "host" in rule and not (finding.hosts and (any if one_host else all)(
+            fnmatchcase(_bare_host(host.ip), wanted_host) or fnmatchcase(_bare_host(host.hostname or ""), wanted_host)
+            for host in finding.hosts)):
         return False
     if "source_tool" in rule:
         pattern = str(rule["source_tool"])
         tools = [t.strip() for t in finding.source_tool.split(",") if t.strip()] or [finding.source_tool]
-        if not any(_text_matches(tool, pattern) for tool in tools):
+        if not all(_text_matches(tool, pattern) for tool in tools):
             return False
     if "title" in rule and not _text_matches(finding.title, str(rule["title"])):
         return False
-    if "location" in rule and not any(_text_matches(o.location or "", str(rule["location"]), insensitive=False)
-                                      for o in finding.observations):
-        return False
+    if "location" in rule:
+        # Observations without a location only name a host.
+        locations = [o.location for o in finding.observations if o.location]
+        if not locations or not all(_text_matches(text, str(rule["location"]), insensitive=False) for text in locations):
+            return False
     return any(key in rule for key in MATCH_KEYS)

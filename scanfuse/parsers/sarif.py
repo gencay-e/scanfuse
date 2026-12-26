@@ -12,11 +12,13 @@ from scanfuse.parsers.base import (
     PartialImportError,
     as_dict,
     clean_ids,
+    clean_text,
     cve_ids,
     cwe_ids_from_text,
     extract_urls,
     positive_int,
 )
+from scanfuse.parsers.nuclei import split_endpoint
 
 
 class SarifParser(BaseParser):
@@ -55,6 +57,8 @@ class SarifParser(BaseParser):
             driver = as_dict(tool.get("driver"))
             if driver.get("name"):
                 source_tool = str(driver.get("name"))
+            self._read_notifications(invocations, source_tool, parse_errors, Path(file_path).name)
+            self.tools = (*self.tools, clean_text(source_tool))
 
             def _component_rules(component: dict, label: str) -> tuple[list[dict], dict[str, dict]]:
                 raw_comp_rules = component.get("rules")
@@ -164,6 +168,12 @@ class SarifParser(BaseParser):
                     if 0 <= rule_index < len(rules):
                         rule_id = str(as_dict(rules[rule_index]).get("id") or "")
                 rule = rule_map.get(rule_id, {})
+                # Two rules can share an id, and `CA1000/1` is a variant of the rule `CA1000`.
+                if isinstance(rule_index, int) and not isinstance(rule_index, bool) and 0 <= rule_index < len(rules) \
+                        and str(as_dict(rules[rule_index]).get("id")) in {rule_id, rule_id.rpartition("/")[0]}:
+                    rule = as_dict(rules[rule_index])
+                if not rule and "/" in rule_id:
+                    rule = rule_map.get(rule_id.rpartition("/")[0], {})
                 if not rule and isinstance(rule_index, int) and not isinstance(rule_index, bool) and 0 <= rule_index < len(rules):
                     rule = as_dict(rules[rule_index])
                 try:
@@ -187,7 +197,8 @@ class SarifParser(BaseParser):
                     description = f"{description}\n\n{rule_text}"
                 else:
                     description = description or rule_text or title
-                level = str(result.get("level") or as_dict(rule.get("defaultConfiguration")).get("level") or "warning").lower()
+                level = str(result.get("level") or ("none" if kind == "informational" else "")
+                            or as_dict(rule.get("defaultConfiguration")).get("level") or "warning").lower()
                 properties = as_dict(result.get("properties"))
                 rule_properties = as_dict(rule.get("properties"))
                 score_value = properties.get("security-severity")
@@ -317,6 +328,18 @@ class SarifParser(BaseParser):
                     ))
                     snippet = as_dict(region.get("snippet"))
                     evidence.append(Evidence(type="location", data=details, code=str(snippet.get("text") or "")))
+                # Nuclei names the template file as the location and the target in the properties.
+                target = properties.get("target")
+                if source_tool.lower() == "nuclei" and not hosts and isinstance(target, str) and target.strip():
+                    target_host = split_endpoint(target)[0]
+                    # A scanned file or a free text is no host.
+                    if target_host and not re.search(r"[\s/\\]", target_host):
+                        hosts.append(Host(ip=target_host))
+                        observations = [Observation(host=target_host, location=target.strip(), source_tool=source_tool)]
+                # Trivy names the scanned image once per run.
+                image = as_dict(run.get("properties")).get("imageName")
+                if source_tool.lower() == "trivy" and not hosts and isinstance(image, str) and image.strip():
+                    hosts.append(Host(ip="unknown", hostname=image.strip()))
                 rule_properties = as_dict(rule.get("properties"))
                 reference_values = cast(list[object], rule_properties["references"]) \
                     if isinstance(rule_properties.get("references"), list) else []
@@ -331,6 +354,12 @@ class SarifParser(BaseParser):
                 # ids in the tags, and container scanners a CVE inside the rule id.
                 tags = [tag for source in (rule_properties, as_dict(result.get("properties")))
                         if isinstance(source.get("tags"), list) for tag in source["tags"]]
+                # ZAP and gosec point to the CWE list instead.
+                relationships = rule.get("relationships")
+                for relation in relationships if isinstance(relationships, list) else []:
+                    related = as_dict(as_dict(relation).get("target"))
+                    if str(as_dict(related.get("toolComponent")).get("name")).upper() == "CWE":
+                        tags.append(f"CWE-{str(related.get('id')).upper().removeprefix('CWE-')}")
                 known = {identifier.upper() for identifier in identifiers}
                 for identifier in dict.fromkeys([*cve_ids([rule_id, *tags]), *cwe_ids_from_text(*tags)]):
                     if identifier not in known:
@@ -353,6 +382,34 @@ class SarifParser(BaseParser):
         if parse_errors:
             raise PartialImportError("; ".join(dict.fromkeys(parse_errors)), findings)
         return findings
+
+    def _read_notifications(self, invocations: object, tool: str, parse_errors: list[str], file_name: str) -> None:
+        """Files that the tool could not read, timeouts and the like. An error makes the import
+        incomplete; a warning gives a note."""
+        texts: dict[str, list[str]] = {"error": [], "warning": []}
+        for invocation in invocations if isinstance(invocations, list) else []:
+            for key in ("toolExecutionNotifications", "toolConfigurationNotifications"):
+                notifications = as_dict(invocation).get(key)
+                for entry in notifications if isinstance(notifications, list) else []:
+                    level = str(as_dict(entry).get("level") or "warning").lower()
+                    if level not in texts:
+                        continue
+                    text = " ".join((self._text(as_dict(entry).get("message")) or "no details").split())[:200]
+                    locations = as_dict(entry).get("locations")
+                    for location in locations[:1] if isinstance(locations, list) else []:
+                        uri = as_dict(as_dict(as_dict(location).get("physicalLocation")).get("artifactLocation")).get("uri")
+                        if isinstance(uri, str) and uri not in text:
+                            text += f" ({uri})"
+                    texts[level].append(text)
+
+        def summary(found: list[str]) -> str:
+            return "; ".join(found[:3]) + (f"; and {len(found) - 3} more" if len(found) > 3 else "")
+
+        if texts["error"]:
+            parse_errors.append(f"{tool} reported {len(texts['error'])} error(s): {summary(texts['error'])}")
+        if texts["warning"]:
+            self.notes = (*self.notes, f"{file_name}: {tool} reported {len(texts['warning'])} warning(s): "
+                          f"{summary(texts['warning'])}. Findings in these places can be missing.")
 
     @classmethod
     def _physical_location(cls, artifact: dict, region: dict, bases: dict) -> PhysicalLocation | None:
@@ -408,13 +465,20 @@ class SarifParser(BaseParser):
             if not text:
                 raise ValueError(f"Unresolved SARIF message id: {message_id!r}")
         arguments = message.get("arguments")
+        # A small file could otherwise ask for gigabytes: one long argument, thousands of times.
+        longest = max((len(a) for a in arguments if isinstance(a, str)), default=0) if isinstance(arguments, list) else 0
+        if text.count("{") * longest > 200_000:
+            raise ValueError("SARIF message is too long")
 
         def substitute(match: re.Match[str]) -> str:
             token = match.group(0)
             if token in {"{{", "}}"}:
                 return token[0]
+            # Tools without arguments write `{0}` of the scanned code as it is.
+            if "arguments" not in message:
+                return token
             if not isinstance(arguments, list):
-                raise ValueError("SARIF message placeholders require an arguments array")
+                raise ValueError("SARIF message arguments must be an array")
             index = int(match.group(1))
             if index >= len(arguments) or not isinstance(arguments[index], str):
                 raise ValueError(f"Invalid SARIF message argument: {index}")

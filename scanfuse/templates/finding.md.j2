@@ -1,31 +1,31 @@
-# {{ finding.title | md }}
+# {{ finding.title | singleline | md }}
 {%- if finding.status %}
 
-**Retest status**: {{ finding.status | md }}
+**Retest status**: {{ finding.status | singleline | md }}
 {%- endif %}
 
-**Severity**: {{ finding.severity | md }}
+**Severity**: {{ finding.severity | singleline | md }}
 {%- if finding.cvss_score is not none %}
 
-**CVSS Score**: {{ finding.cvss_score }}{% if finding.cvss_vector %} ({{ finding.cvss_vector | md }}){% endif %}
+**CVSS Score**: {{ finding.cvss_score }}{% if finding.cvss_vector %} ({{ finding.cvss_vector | singleline | md }}){% endif %}
 {%- endif %}
 
-**Source**: {{ finding.source_tool | md }}
+**Source**: {{ finding.source_tool | singleline | md }}
 {%- if finding.port %}
 
-**Port**: {{ finding.port | md }}
+**Port**: {{ finding.port | singleline | md }}
 {%- endif %}
 {%- if finding.affected() %}
 
 **Affected**:
 
 {% for place in finding.affected() -%}
-- {{ place | md }}
+- {{ place | singleline | md }}
 {% endfor -%}
 {%- endif %}
 {%- if finding.identifiers %}
 
-**Identifiers**: {% for ident in finding.identifiers %}{{ ident | md }}{% if not loop.last %}, {% endif %}{% endfor %}
+**Identifiers**: {% for ident in finding.identifiers %}{{ ident | singleline | md }}{% if not loop.last %}, {% endif %}{% endfor %}
 {%- endif %}
 
 ## Description
@@ -47,16 +47,18 @@
 ## Reported by
 {% for s in finding.sources %}
 
-### {{ s.source_tool | md }}
+### {{ s.source_tool | singleline | md }}
 {% if s.title != finding.title %}
-**Title**: {{ s.title | md }}
+**Title**: {{ s.title | singleline | md }}
 {% endif %}
-**Severity**: {{ s.severity | md }}{% if s.cvss_score is not none %}, **CVSS Score**: {{ s.cvss_score }}{% if s.cvss_vector %} ({{ s.cvss_vector | md }}){% endif %}{% endif %}
+**Severity**: {{ s.severity | singleline | md }}{% if s.cvss_score is not none %}, **CVSS Score**: {{ s.cvss_score }}{% if s.cvss_vector %} ({{ s.cvss_vector | singleline | md }}){% endif %}{% endif %}
 
 {{ s.description | mdtext }}
 {% if s.remediation %}
 
-**Remediation**: {{ s.remediation | mdtext }}
+**Remediation**:
+
+{{ s.remediation | mdtext }}
 {% endif -%}
 {% endfor %}
 
@@ -64,22 +66,22 @@
 {% if finding.merge_lines() -%}
 ## Merge explanation
 {% for line in finding.merge_lines() -%}
-- {{ line | md }}
+- {{ line | singleline | md }}
 {% endfor %}
 
 {% endif -%}
 ## Hosts
 {% for host in finding.hosts -%}
-- {{ host.ip | md }}{% if host.hostname %} ({{ host.hostname | md }}){% endif %}{% if host.os %} - OS: {{ host.os | md }}{% endif %}
+- {{ host.ip | singleline | md }}{% if host.hostname %} ({{ host.hostname | singleline | md }}){% endif %}{% if host.os %} - OS: {{ host.os | singleline | md }}{% endif %}
 {% else -%}
 No host information.
 {% endfor %}
 
 ## Evidence
 {% for ev in finding.evidence -%}
-### {{ ev.type | md }}{% if ev.source %} ({{ ev.source | md }}){% endif %}
+### {{ ev.type | singleline | md }}{% if ev.source %} ({{ ev.source | singleline | md }}){% endif %}
 
-{{ finding.evidence_origin(ev) | md }}
+{{ finding.evidence_origin(ev) | singleline | md }}
 
 {% set fence = ev.data | fence -%}
 {{ fence }}

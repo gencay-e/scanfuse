@@ -44,6 +44,7 @@ class NmapParser(BaseParser):
     def parse(self, file_path: str) -> list[Finding]:
         findings = []
         abort_error: str | None = None
+        timed_out: list[str] = []
         try:
             context = iter(defused_et.iterparse(file_path, events=("start", "end")))
 
@@ -64,6 +65,9 @@ class NmapParser(BaseParser):
                     root.clear()
                 elif event == "end" and host_elem.tag == "host":
                     status = host_elem.find("status")
+                    if host_elem.get("timedout") == "true":
+                        address = host_elem.find("address")
+                        timed_out.append((address.get("addr") if address is not None else None) or "unknown")
                     if status is not None and status.get("state") != "up":
                         host_elem.clear()
                         root.clear()
@@ -140,6 +144,11 @@ class NmapParser(BaseParser):
                                 evidence_text += f"\nProduct: {product}"
                             if version:
                                 evidence_text += f"\nVersion: {version}"
+                            if service_elem is not None:
+                                if extra := (service_elem.get("extrainfo") or "").strip():
+                                    evidence_text += f"\nExtra info: {extra}"
+                                if tunnel := (service_elem.get("tunnel") or "").strip():
+                                    evidence_text += f"\nTunnel: {tunnel}"
 
                             for script in port_elem.findall("script"):
                                 script_id, script_output = _script_result(script)
@@ -201,6 +210,9 @@ class NmapParser(BaseParser):
         except OSError as e:
             raise ValueError(f"File I/O error reading {file_path}: {e}")
 
+        if timed_out and not abort_error:
+            names = ", ".join(timed_out[:5]) + (" ..." if len(timed_out) > 5 else "")
+            abort_error = f"Nmap gave up on {len(timed_out)} host(s) after --host-timeout: {names}"
         if abort_error:
             if findings:
                 raise PartialImportError(abort_error, findings)

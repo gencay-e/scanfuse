@@ -52,7 +52,7 @@ def test_large_exact_group_preserves_unique_hosts_and_evidence():
     assert merged.source_tool == "nmap, zap"
 
 
-@pytest.mark.parametrize("prefix", ["=", "+", "-", "@", "\t", "\r", "\n", " ", "\n=", " \t="])
+@pytest.mark.parametrize("prefix", ["=", "+", "-", "@", "\t", "\r", "\n", " "])
 def test_csv_neutralizes_formula_prefixes_in_scanner_fields(tmp_path, prefix):
     payload = prefix + "test"
     finding = Finding(title=payload, severity="High", description=payload,

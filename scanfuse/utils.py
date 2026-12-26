@@ -13,6 +13,7 @@ from scanfuse.models import (
     SeverityOrigin,
     SourceRecord,
     host_key,
+    host_label,
     location_label,
 )
 
@@ -78,16 +79,19 @@ def slugify(text: str) -> str:
     return result if result else "unknown-finding"
 
 
-def unique_slug(title: str, seen: set[str]) -> str:
-    """Return a slug that is not in `seen` and is not a reserved file name. Adds it to `seen`."""
+def unique_slug(title: str, seen: set[str], counters: dict[str, int] | None = None) -> str:
+    """Return a slug that is not in `seen` and is not a reserved file name. Adds it to `seen`.
+    `counters` remembers the last number per name, so that thousands of equal titles stay fast."""
     base = slugify(title)
     slug = base
-    counter = 1
+    counter = (counters or {}).get(base, 1)
     while slug in seen or slug in RESERVED_SLUGS:
         # Cut the base so that the suffix still fits into the 100 characters.
         suffix = f"-{counter}"
         slug = base[: MAX_SLUG - len(suffix)].strip("-") + suffix
         counter += 1
+    if counters is not None:
+        counters[base] = counter
     seen.add(slug)
     return slug
 
@@ -197,12 +201,21 @@ def _compatible(group_ids: _SourceIds, f: Finding) -> bool:
 
 def _record(f: Finding) -> SourceRecord:
     return SourceRecord(
-        source_tool=f.source_tool, title=f._reported_title or f.title, severity=f.severity,
+        source_tool=f.source_tool, title=f._reported_title or f.title, severity=f._reported_severity or f.severity,
+        severity_override=f.severity if f._reported_severity else None,
         cvss_score=f.cvss_score, cvss_vector=f.cvss_vector, description=f.description,
         remediation=f.remediation, identifiers=list(f.identifiers), port=f.port,
         hosts=[h.model_copy() for h in f.hosts], references=list(f.references),
         tags=list(f.tags), cvss_merge_conflict=f.cvss_merge_conflict, input_file=f.input_file,
     )
+
+
+def from_source(record: SourceRecord) -> Finding:
+    """The finding that a source record was made of, without its evidence and observations."""
+    finding = Finding.model_validate(record.model_dump())
+    if record.severity_override:
+        finding._reported_severity, finding.severity = finding.severity, record.severity_override
+    return finding
 
 
 def _merge_os(existing: str | None, new: str | None) -> str | None:
@@ -312,7 +325,26 @@ def _merge_group(originals: list[Finding]) -> Finding:
                 tools.append(tool)
     base.source_tool = ", ".join(tools)
 
+    # Virtual hosts: several names on one IP. Evidence then needs the name too.
+    names_by_ip: dict[str, set[str]] = {}
+    for f in originals:
+        for host in f.hosts:
+            if host.hostname:
+                names_by_ip.setdefault(host.ip.strip().lower(), set()).add(host.hostname.strip().lower())
+
     base.hosts = []
+    # Positions in base.hosts by IP and by host name; only these can be the same host.
+    by_ip: dict[str, set[int]] = {}
+    by_name: dict[str | None, set[int]] = {}
+
+    def index_host(position: int) -> None:
+        ip = (base.hosts[position].ip or "unknown").strip().lower()
+        name = (base.hosts[position].hostname or "").strip().lower() or None
+        if ip != "unknown":
+            by_ip.setdefault(ip, set()).add(position)
+        if name or ip == "unknown":
+            by_name.setdefault(name, set()).add(position)
+
     evidence_index: dict[tuple[str, str, str | None], Evidence] = {}
     base.evidence = []
     identifiers: list[str] = []
@@ -323,7 +355,8 @@ def _merge_group(originals: list[Finding]) -> Finding:
             norm_hn = (host.hostname or "").strip().lower() or None
 
             match: Host | None = None
-            for existing in base.hosts:
+            for position in sorted(by_ip.get(norm_ip, set()) | by_name.get(norm_hn, set())):
+                existing = base.hosts[position]
                 ex_ip = (existing.ip or "unknown").strip().lower()
                 ex_hn = (existing.hostname or "").strip().lower() or None
 
@@ -345,13 +378,17 @@ def _merge_group(originals: list[Finding]) -> Finding:
             if match is None:
                 copy = host.model_copy()
                 base.hosts.append(copy)
+                index_host(len(base.hosts) - 1)
             else:
                 if not match.hostname and host.hostname:
                     match.hostname = host.hostname
                 if (match.ip or "unknown").strip().lower() == "unknown" and norm_ip != "unknown":
                     match.ip = host.ip
+                index_host(position)
                 match.os = _merge_os(match.os, host.os)
         only_host = host_key(f.hosts[0]) if len(f.hosts) == 1 else None
+        if only_host and len(names_by_ip.get(only_host.lower(), ())) > 1:
+            only_host = host_label(f.hosts[0])
         for ev in f.evidence:
             # Evidence of a finding with one host belongs to that host. This is what lets
             # --host drop the evidence of other hosts after a merge.
@@ -450,7 +487,9 @@ def _explanation(merged: Finding, sources: list[SourceRecord], severity_from: Fi
                  cvss_from: Finding | None) -> MergeExplanation:
     """Name the merge identity and the merged report that severity and CVSS come from. A value
     taken from a finding that was itself merged keeps the origin that finding recorded."""
-    if severity_from.merge is not None and severity_from.merge.severity.value == severity_from.severity:
+    if severity_from._reported_severity is not None:
+        severity = SeverityOrigin(value=severity_from.severity, source_tool="configuration override")
+    elif severity_from.merge is not None and severity_from.merge.severity.value == severity_from.severity:
         severity = severity_from.merge.severity
     else:
         severity = SeverityOrigin(value=severity_from.severity, **_origin(severity_from).model_dump())

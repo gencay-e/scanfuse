@@ -8,7 +8,7 @@ import re
 import markdown
 import nh3
 
-from scanfuse.models import Finding
+from scanfuse.models import Finding, host_label
 from scanfuse.reporters.markdown import INCOMPLETE_WARNING, incomplete_detail
 
 REPORT_TAGS = {
@@ -29,14 +29,22 @@ def render_report_fragment(content: str, finding_slugs: set[str] | None = None) 
                     return f"#{slug}"
         return value
 
-    rendered = markdown.markdown(content, extensions=["tables", "fenced_code"])
-    return nh3.clean(
+    try:
+        rendered = markdown.markdown(content, extensions=["tables", "fenced_code", "sane_lists"])
+    except RecursionError:
+        # Lists nested hundreds of times: show the Markdown source instead of no report.
+        rendered = f"<pre>{html.escape(content, quote=False)}</pre>"
+    cleaned = nh3.clean(
         rendered,
         tags=REPORT_TAGS,
-        attributes={"a": {"href", "title"}},
+        attributes={"a": {"href", "title"}, "ol": {"start"}},
         attribute_filter=_rewrite_internal_md_link,
         url_schemes={"http", "https", "mailto"},
     )
+    # `md_text` escapes `<script>` and Markdown escapes the `&` again inside inline code. One level
+    # is enough; code blocks were not escaped before.
+    return re.sub(r"(?<!<pre>)<code>[^<]*</code>",
+                  lambda code: re.sub(r"&amp;(lt|gt|amp);", r"&\1;", code[0]), cleaned)
 
 
 # The HTML report has exactly one inline style and one inline script. The Content-Security-Policy
@@ -52,6 +60,8 @@ _REPORT_STYLE = """
 @media print {
   :root { --fg: #24292f !important; --bg: #ffffff !important; --muted-bg: #f6f8fa !important; --border: #d0d7de !important; --head-bg: #eaeef2 !important; --link: #0969da !important; color-scheme: light !important; }
   .filter-bar { display: none !important; }
+  /* Paper does not scroll. */
+  pre { white-space: pre-wrap !important; overflow: visible !important; }
 }
 body { font-family: system-ui, sans-serif; margin: 40px auto; max-width: 900px; padding: 0 12px; line-height: 1.6; color: var(--fg); background: var(--bg); overflow-wrap: anywhere; }
 a { color: var(--link); }
@@ -64,6 +74,7 @@ hr { margin: 40px 0; border: 0; border-top: 2px solid var(--border); }
 .filter-bar { padding: 15px; background: var(--muted-bg); border: 1px solid var(--border); margin-bottom: 20px; border-radius: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .incomplete-banner { padding: 12px 15px; margin-bottom: 20px; border: 2px solid #cf222e; border-radius: 4px; background: var(--muted-bg); }
 .filter-bar input, .filter-bar select { padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); }
+.filter-bar input { width: 20rem; max-width: 100%; box-sizing: border-box; }
 """
 
 _REPORT_SCRIPT = """
@@ -97,6 +108,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (ids.has(id) && !overview.has(id)) overview.set(id, link.closest('li'));
   });
 });
+// "Back" can restore the fields without an event.
+window.addEventListener('pageshow', filterFindings);
 function filterFindings() {
   const search = document.getElementById('searchTitle').value.toLowerCase();
   const sev = document.getElementById('filterSeverity').value;
@@ -135,7 +148,8 @@ def render_html(index_content: str, findings: list[Finding], rendered: list[str]
     for finding, content in zip(findings, rendered):
         html_c = render_report_fragment(content, finding_slugs=finding_slugs)
         clean_title = html.escape(
-            " ".join([finding.title, *finding.affected(), *finding.identifiers]).strip().lower(), quote=True
+            " ".join([finding.title, *finding.affected(), *finding.identifiers,
+                      *(host_label(h) for h in finding.hosts)]).strip().lower(), quote=True
         )
         # Add an id corresponding to the slug for the anchor links
         finding_htmls.append(f'<div id="{finding.slug}" class="finding-block" data-severity="{finding.severity}" data-title="{clean_title}"><hr>\n{html_c}</div>')
@@ -156,7 +170,7 @@ def render_html(index_content: str, findings: list[Finding], rendered: list[str]
     # Inject Filter Bar
     out += """
 <div class="filter-bar">
-  <input type="text" id="searchTitle" placeholder="Search by title, location or ID..." aria-label="Search by title, location or ID">
+  <input type="text" id="searchTitle" placeholder="Search by title, host, location or ID..." aria-label="Search by title, host, location or ID">
   <select id="filterSeverity" aria-label="Filter by severity">
     <option value="All">All Severities</option>
     <option value="Critical">Critical</option>

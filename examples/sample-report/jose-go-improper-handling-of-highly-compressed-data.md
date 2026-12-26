@@ -68,7 +68,9 @@ Update github.com/go-jose/go-jose/v3 from 3.0.1 to 3.0.3.
 Package jose aims to provide an implementation of the Javascript Object Signing and Encryption set of standards. An attacker could send a JWE containing compressed data that used large amounts of memory and CPU when decompressed by Decrypt or DecryptMulti. Those functions now return an error if the decompressed data would exceed 250kB or 10x the compressed size (whichever is larger). This vulnerability has been patched in versions 4.0.1, 3.0.3 and 2.6.3.
 
 
-**Remediation**: Update github.com/go-jose/go-jose/v3 from 3.0.1 to 3.0.3.
+**Remediation**:
+
+Update github.com/go-jose/go-jose/v3 from 3.0.1 to 3.0.3.
 
 
 ### trivy
@@ -78,7 +80,9 @@ Package jose aims to provide an implementation of the Javascript Object Signing 
 Package jose aims to provide an implementation of the Javascript Object Signing and Encryption set of standards. An attacker could send a JWE containing compressed data that used large amounts of memory and CPU when decompressed by Decrypt or DecryptMulti. Those functions now return an error if the decompressed data would exceed 250kB or 10x the compressed size (whichever is larger). This vulnerability has been patched in versions 4.0.1, 3.0.3 and 2.6.3.
 
 
-**Remediation**: Update gopkg.in/go-jose/go-jose.v2 from 2.6.1 to 2.6.3.
+**Remediation**:
+
+Update gopkg.in/go-jose/go-jose.v2 from 2.6.1 to 2.6.3.
 
 
 ## Merge explanation

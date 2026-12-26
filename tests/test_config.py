@@ -22,4 +22,7 @@ def test_source_tool_override_is_order_independent_for_merged_findings():
     cfg = {"overrides": [{"source_tool": "zap*", "severity": "Low"}]}
     first = Finding(title="XSS", severity="High", description="d", source_tool="zap, burp")
     second = Finding(title="XSS", severity="High", description="d", source_tool="burp, zap")
+    # Burp reported High too, and the rule says nothing about Burp.
+    assert [f.severity for f in apply_overrides([first, second], cfg)] == ["High", "High"]
+    cfg = {"overrides": [{"source_tool": "[zb]*", "severity": "Low"}]}
     assert [f.severity for f in apply_overrides([first, second], cfg)] == ["Low", "Low"]

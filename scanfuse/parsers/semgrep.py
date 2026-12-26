@@ -74,7 +74,13 @@ class SemgrepParser(BaseParser):
         # that code was not checked, also at level "warn": without a notice, --baseline would call
         # the findings in it resolved.
         if isinstance(raw_errors, list):
+            partial = [error for error in raw_errors if _is_partial_parsing(error)]
             raw_errors = [error for error in raw_errors if not _is_partial_parsing(error)]
+            if partial:
+                files = sorted({str(as_dict(error).get("path") or "unknown file") for error in partial})
+                more = f" and {len(files) - 3} more" if len(files) > 3 else ""
+                self.notes = (f"Semgrep read {len(files)} file(s) only in part: {', '.join(files[:3])}{more}. "
+                              "Findings in the skipped lines are missing; with --baseline they count as resolved.",)
         if isinstance(raw_errors, list) and raw_errors:
             first = raw_errors[0]
             if isinstance(first, dict):

@@ -31,11 +31,17 @@ def md_escape(value: object) -> str:
     text = _unify_line_breaks("" if value is None else str(value))
     text = html.escape(text, quote=False)
     text = _MD_SPECIAL.sub(r"\\\1", text)
-    text = re.sub(r"^(\s*)(#+)", r"\1\\\2", text, flags=re.MULTILINE)
-    text = re.sub(r"^(\s*)([+\-])(?=\s|$)", r"\1\\\2", text, flags=re.MULTILINE)
-    text = re.sub(r"^(\s*)(\d+)([.)])(?=\s|$)", r"\1\2\\\3", text, flags=re.MULTILINE)
-    text = re.sub(r"^(\s*)(=+|-{2,})\s*$", r"\1\\\2", text, flags=re.MULTILINE)
-    return text
+    text = re.sub(r"^([^\S\n]*)(#+)", r"\1\\\2", text, flags=re.MULTILINE)
+    text = re.sub(r"^([^\S\n]*)([+\-])(?=\s|$)", r"\1\\\2", text, flags=re.MULTILINE)
+    text = re.sub(r"^([^\S\n]*)(\d+)([.)])(?=\s|$)", r"\1\2\\\3", text, flags=re.MULTILINE)
+    text = re.sub(r"^([^\S\n]*)(-{2,})[^\S\n]*$", r"\1\\\2", text, flags=re.MULTILINE)
+    text = re.sub(r"^([^\S\n]*)=(=*)[^\S\n]*$", r"\1&#61;\2", text, flags=re.MULTILINE)
+    return _no_tilde_fence(text)
+
+
+def _no_tilde_fence(text: str) -> str:
+    """Write the first of three or more tildes as an entity, so that they start no code block."""
+    return re.sub(r"(?<!~)~(?=~~)", "&#126;", text)
 
 
 _LIST_ITEM = re.compile(r"(?:[*+-]|\d+[.)])\s")
@@ -55,32 +61,79 @@ def _separate_lists(text: str) -> str:
     return "\n".join(out)
 
 
+# Longer text is shown as it is, in a code block.
+_MAX_FORMATTED = 20_000
+
+_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+
+
+def _split_fences(text: str) -> list[tuple[str, bool]]:
+    """Split text into (text, False) and (content of a fenced code block, True), by the rules of
+    CommonMark. A fence that is never closed starts no block here."""
+    lines = text.split("\n")
+    # Closing fences by character; a block ends at the first one that is long enough.
+    closing = [(i, m[1]) for i, line in enumerate(lines) if (m := _FENCE.fullmatch(line)) and not m[2].strip()]
+    longest: dict[str, list[tuple[int, int]]] = {"`": [], "~": []}
+    for i, run in reversed(closing):
+        stack = longest[run[0]]
+        if not stack or len(run) > stack[-1][1]:
+            stack.append((i, len(run)))
+    parts: list[tuple[str, bool]] = []
+    start = index = 0
+    while index < len(lines):
+        match = _FENCE.fullmatch(lines[index])
+        if match and not (match[1][0] == "`" and "`" in match[2]):
+            run = match[1]
+            # Skip the search when no later fence is long enough.
+            if any(i > index and length >= len(run) for i, length in longest[run[0]]):
+                end = index + 1
+                while not ((m := _FENCE.fullmatch(lines[end])) and m[1][0] == run[0]
+                           and len(m[1]) >= len(run) and not m[2].strip()):
+                    end += 1
+                if index > start:
+                    parts.append(("\n".join(lines[start:index]), False))
+                parts.append(("\n".join(lines[index + 1:end]), True))
+                start = index = end + 1
+                continue
+        index += 1
+    if start < len(lines):
+        parts.append(("\n".join(lines[start:]), False))
+    return parts
+
+
 def md_text(value: object) -> str:
     """For longer scanner text (description, remediation): raw HTML is escaped, Markdown
     formatting such as emphasis, code and links is kept, but the text cannot start a heading,
-    so it cannot fake a section of the report."""
+    so it cannot fake a section of the report. Images become plain links: opening a report
+    must not load anything."""
     text = _unify_line_breaks("" if value is None else str(value))
-    # Split text by fenced code blocks (```...```) to preserve code indentation.
-    fence = re.compile(r"^(?P<fence>`{3,}|~{3,})(?![`~])[^\n]*\n[\s\S]*?^(?P=fence)[ \t]*$", re.MULTILINE)
-    parts: list[tuple[str, bool]] = []
-    offset = 0
-    for match in fence.finditer(text):
-        parts.extend(((text[offset:match.start()], False), (match.group(), True)))
-        offset = match.end()
-    parts.append((text[offset:], False))
     result = []
+    parts = _split_fences(text)
+    too_long = sum(len(part) for part, is_code in parts if not is_code) > _MAX_FORMATTED
     for part, is_code in parts:
-        if is_code:
-            # Inside fenced code block: preserve indentation
-            result.append(part)
+        if is_code or too_long:
+            # The code gets a fence of our own, which nothing inside it can close.
+            fence = code_fence(part)
+            result.append(f"{fence}\n{part}\n{fence}")
         else:
             # Outside code blocks: strip leading blanks so indented lines don't become 4-space code blocks
             p = re.sub(r"^[ \t]+", "", html.escape(part, quote=False), flags=re.MULTILINE)
             p = _separate_lists(p)
-            p = re.sub(r"^(\s*)(#+)", r"\1\\\2", p, flags=re.MULTILINE)
-            p = re.sub(r"^(\s*)(=+|-{2,})\s*$", r"\1\\\2", p, flags=re.MULTILINE)
+            p = re.sub(r"^((?:(?:[*+-]|\d+[.)])[^\S\n]+)*)(#+)", r"\1\\\2", p, flags=re.MULTILINE)
+            p = re.sub(r"^(-+)[^\S\n]*$", r"\\\1", p, flags=re.MULTILINE)
+            p = re.sub(r"^=(=*)[^\S\n]*$", r"&#61;\1", p, flags=re.MULTILINE)
+            # Three backticks at the start of a line without a partner, also inside a list item.
+            p = re.sub(r"^((?:(?:[*+-]|\d+[.)])[^\S\n]+)*)`(?=``)", r"\1&#96;", p, flags=re.MULTILINE)
+            p = re.sub(r"!+\[", "[", _no_tilde_fence(p))
+            # Links only to the web, by mail or inside the report, and not from a definition elsewhere.
+            p = re.sub(r"\]\((?=\s*(?!https?:|mailto:)[a-z][a-z0-9+.\\-]*:)", r"]\\(", p, flags=re.IGNORECASE)
+            p = re.sub(r"^\[(?=[^\]\n]*\]:)", r"\\[", p, flags=re.MULTILINE)
+            # The HTML converter needs minutes for text like this, which no scanner writes.
+            p = re.sub(r"`{20,}", lambda run: "&#96;" * len(run[0]), p)
+            if p.count("[") > 200:
+                p = re.sub(r"(?<!\\)\[", r"\\[", p)
             result.append(p)
-    return "".join(result)
+    return "\n".join(result)
 
 
 def md_reference(value: str) -> str:
@@ -139,7 +192,7 @@ def template_env(custom_template_dir: Path | None) -> Environment:
 
 def export_markdown(output_dir: Path, findings: list[Finding], errors: list[dict[str, str]] | None,
                     replace: bool, *, template_dir: Path | None, resolved: list[Finding],
-                    baseline_comparison: dict[str, Any] | None,
+                    baseline_comparison: dict[str, Any] | None, filters: str = "",
                     render_html: Callable[[str, list[Finding], list[str], list[dict[str, str]] | None], str],
                     ) -> list[str]:
     """
@@ -155,8 +208,9 @@ def export_markdown(output_dir: Path, findings: list[Finding], errors: list[dict
         names: list[str] = []
         rendered_findings = []
         slugs_seen: set[str] = set()
+        slug_counters: dict[str, int] = {}
         for finding in findings:
-            finding.slug = unique_slug(finding.title, slugs_seen)
+            finding.slug = unique_slug(finding.title, slugs_seen, slug_counters)
             content = finding_template.render(finding=finding)
             (staging / f"{finding.slug}.md").write_text(
                 incomplete_banner(errors, "See Import status in [index.md](index.md).") + content, encoding="utf-8",
@@ -170,7 +224,7 @@ def export_markdown(output_dir: Path, findings: list[Finding], errors: list[dict
         index_content = index_template.render(
             findings=findings, findings_sorted=by_severity, errors=errors,
             complete=not errors, resolved=resolved,
-            baseline_comparison=baseline_comparison,
+            baseline_comparison=baseline_comparison, filters=filters,
         ).rstrip() + "\n"
         (staging / "index.md").write_text(incomplete_banner(errors, "See Import status below.") + index_content, encoding="utf-8")
         names.append("index.md")

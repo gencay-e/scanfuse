@@ -134,7 +134,7 @@ def test_misconfiguration_cause_without_provider_and_with_text_code(tmp_path):
     assert [(e.type, e.data) for e in finding.evidence][1:] == [
         ("cause", "Provider: \nService: \nCode snippet:\nresource x {}"),
     ]
-    assert finding.observations == []
+    assert [(o.location, o.physical_location.uri, o.region()) for o in finding.observations] == [(None, "main.tf", None)]
     assert finding.remediation is None
 
 

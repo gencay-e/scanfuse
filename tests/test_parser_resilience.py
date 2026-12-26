@@ -240,7 +240,7 @@ def test_deep_xml_nesting_outside_records_is_read(tmp_path, name):
 
 
 FORMAT_ERRORS = {
-    "nuclei": "Not a valid Nuclei JSON/JSONL file. If this is another tool's output, set --format.",
+    "nuclei": "Not a valid Nuclei JSON/JSONL file. The file may be cut off. If it is another tool's output, set --format.",
     "trivy": "Not a valid Trivy JSON file:",
     "sarif": "SARIF input must declare version 2.1.0",
     "semgrep": "Not a valid Semgrep JSON report",

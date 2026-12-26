@@ -159,7 +159,9 @@ def test_semgrep_partial_parsing_is_no_error_but_a_timeout_is(tmp_path):
     result = {"check_id": "r", "path": "a.py", "start": {"line": 1}, "extra": {"message": "M", "severity": "ERROR"}}
     partial = {"level": "warn", "type": ["PartialParsing", []], "message": "Syntax error at line a.py:3"}
     timeout = {"level": "warn", "type": "Timeout", "message": "Timeout in b.py"}
-    assert len(SemgrepParser().parse(_write(tmp_path, {"results": [result], "errors": [partial]}))) == 1
+    parser = SemgrepParser()
+    assert len(parser.parse(_write(tmp_path, {"results": [result], "errors": [{**partial, "path": "a.py"}]}))) == 1
+    assert parser.notes[0].startswith("Semgrep read 1 file(s) only in part: a.py.")
     with pytest.raises(PartialImportError, match=r"1 error\(s\): Timeout in b.py"):
         SemgrepParser().parse(_write(tmp_path, {"results": [result], "errors": [partial, timeout]}))
 

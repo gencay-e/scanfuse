@@ -6,7 +6,7 @@ from typing import Any
 
 from scanfuse.config import config_fingerprint
 from scanfuse.html_report import REPORT_CSP, render_html
-from scanfuse.models import SEVERITIES, SEVERITY_RANK, Finding, Host
+from scanfuse.models import SEVERITIES, SEVERITY_RANK, Finding, Host, host_label
 from scanfuse.parsers.base import decode_scan_text, looks_like_utf16_le
 from scanfuse.parsers.grype import GrypeParser
 from scanfuse.parsers.nikto import NiktoParser
@@ -30,7 +30,7 @@ from scanfuse.reporters.markdown import (
     md_text,
 )
 from scanfuse.reporters.sarif import export_sarif
-from scanfuse.utils import _merge_group, has_surrogates, with_host_observations
+from scanfuse.utils import _merge_group, from_source, has_surrogates, with_host_observations
 
 # The exports live in scanfuse.reporters; these names stay importable from here.
 __all__ = [
@@ -54,6 +54,12 @@ class ScanfuseEngine:
         self.resolved: list[Finding] = []
         # Input formats (parser names) of the files that were read, also when they had no findings.
         self.scanner_families: set[str] = set()
+        # Names of the tools that wrote the SARIF files.
+        self.sarif_tools: set[str] = set()
+        # Number of findings that rules of the configuration removed.
+        self.excluded = 0
+        # Hints about files that were read completely but do not show the whole picture.
+        self.notes: tuple[str, ...] = ()
         # Set by the CLI: the scope of this run and the result of a baseline scope check.
         self.scope: dict[str, Any] | None = None
         self.baseline_comparison: dict[str, Any] | None = None
@@ -66,6 +72,7 @@ class ScanfuseEngine:
         """
         Determine parser, parse file, and return findings.
         """
+        self.notes = ()
         path = Path(file_path)
         if not path.exists():
             raise ValueError(f"File not found: {file_path}")
@@ -114,7 +121,7 @@ class ScanfuseEngine:
             clean: list[Finding] = []
             dropped = 0
             for f in raw_findings:
-                if has_surrogates(f.model_dump()):
+                if has_surrogates(f.model_dump()) or has_surrogates(f._package):
                     dropped += 1
                 else:
                     clean.append(with_host_observations(f))
@@ -122,7 +129,9 @@ class ScanfuseEngine:
 
         try:
             parsed_findings = parser.parse(file_path)
+            self.notes = parser.notes
             self.scanner_families.add(format_hint)
+            self.sarif_tools.update(parser.tools)
             clean, dropped = _filter_surrogates(parsed_findings)
             if dropped:
                 msg = f"{dropped} finding(s) in {file_path} contain invalid Unicode surrogates"
@@ -131,7 +140,9 @@ class ScanfuseEngine:
                 raise ValueError(msg)
             return clean
         except PartialImportError as e:
+            self.notes = parser.notes
             self.scanner_families.add(format_hint)
+            self.sarif_tools.update(parser.tools)
             clean, dropped = _filter_surrogates(e.findings)
             if dropped:
                 raise PartialImportError(f"{e}; dropped {dropped} finding(s) with invalid Unicode surrogates", clean) from e
@@ -276,7 +287,7 @@ class ScanfuseEngine:
             if matching_hosts:
                 names = {
                     name.strip().lower().strip("[]")
-                    for h in matching_hosts for name in (h.ip, h.hostname) if name and name.lower() != "unknown"
+                    for h in matching_hosts for name in (h.ip, h.hostname, host_label(h)) if name and name.lower() != "unknown"
                 }
                 f_copy = f.model_copy()
                 f_copy.hosts = matching_hosts
@@ -289,7 +300,7 @@ class ScanfuseEngine:
                     if not e.hosts or any(x.strip().lower().strip("[]") in names for x in e.hosts)
                 ]
                 if f.sources and all(source.hosts is not None for source in f.sources):
-                    originals = [Finding.model_validate(source.model_dump()) for source in f.sources]
+                    originals = [from_source(source) for source in f.sources]
                     # A merged host can supply an alias absent from an individual source.
                     def match_source_host(host: Host) -> bool:
                         ip = host.ip.strip().lower().strip("[]")
@@ -331,6 +342,7 @@ class ScanfuseEngine:
         """The scope of this run as stored in report.json and compared with a baseline."""
         return {
             "scanner_families": sorted(self.scanner_families),
+            **({"sarif_tools": sorted(self.sarif_tools)} if self.sarif_tools else {}),
             "host_filter": host_filter.lower() if host_filter else None,
             "min_severity": min_severity,
             "config_fingerprint": config_fingerprint(config or {}, merge_packages),
@@ -362,6 +374,18 @@ class ScanfuseEngine:
 
     # ----------------------------------------------------------------- output
 
+    def filters_text(self) -> str:
+        """What was left out of the report on purpose, for people who only see the report."""
+        scope = self.scope or {}
+        parts = []
+        if scope.get("host_filter"):
+            parts.append(f"only host {scope['host_filter']}")
+        if scope.get("min_severity") and scope["min_severity"] != SEVERITIES[-1]:
+            parts.append(f"only severity {scope['min_severity']} and higher")
+        if self.excluded:
+            parts.append(f"{self.excluded} finding(s) left out by the configuration")
+        return f"This report is filtered: {'; '.join(parts)}." if parts else ""
+
     # A static method, so that tests can replace the HTML rendering.
     _render_html = staticmethod(render_html)
 
@@ -373,7 +397,7 @@ class ScanfuseEngine:
         """
         return export_markdown(self.output_dir, findings, errors, replace,
                                template_dir=self.custom_template_dir, resolved=self.resolved,
-                               baseline_comparison=self.baseline_comparison,
+                               baseline_comparison=self.baseline_comparison, filters=self.filters_text(),
                                render_html=self._render_html)
 
     def export_json(self, findings: list[Finding], errors: list[dict[str, str]] | None = None,
@@ -399,4 +423,4 @@ class ScanfuseEngine:
         from scanfuse.reporters.pdf import export_pdf
         note = self.baseline_comparison["note"] if self.baseline_comparison else None
         return export_pdf(self.output_dir, findings, errors=errors, replace=replace, resolved=self.resolved,
-                          baseline_note=note)
+                          baseline_note=note, filters=self.filters_text())

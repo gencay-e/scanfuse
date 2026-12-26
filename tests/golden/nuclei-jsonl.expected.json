@@ -5,7 +5,7 @@
   "finding_count": 2,
   "merged_count": 2,
   "findings": [
-    {"title": "OpenSSH 5.3 Detection", "severity": "Low", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "443/tcp"},
-    {"title": "nginx version detect", "severity": "Info", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "443/tcp"}
+    {"title": "OpenSSH 5.3 Detection", "severity": "Low", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "443/tcp", "identifiers": ["nuclei-template:openssh5.3-detect"], "locations": ["/"]},
+    {"title": "nginx version detect", "severity": "Info", "hosts": [{"ip": "192.0.2.1", "hostname": "example.test"}], "port": "443/tcp", "identifiers": ["nuclei-template:nginx-version"], "locations": ["/"]}
   ]
 }

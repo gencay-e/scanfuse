@@ -1,5 +1,6 @@
 import os
 import tempfile
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -9,6 +10,9 @@ from scanfuse.models import Finding
 from scanfuse.publish import OutputExistsError
 from scanfuse.reporters.markdown import INCOMPLETE_WARNING, incomplete_detail
 
+# Stands for the number of pages. fpdf2 replaces it everywhere, also in scanner text, so it is not
+# the usual `{nb}`.
+_TOTAL = "{§}"
 _SEVERITIES = ("Critical", "High", "Medium", "Low", "Info")
 
 
@@ -26,6 +30,7 @@ def export_pdf(
     replace: bool = False,
     resolved: list[Finding] | None = None,
     baseline_note: str | None = None,
+    filters: str = "",
 ) -> list[str]:
     target = output_dir / "report.pdf"
     if target.exists() and not replace:
@@ -53,15 +58,19 @@ def export_pdf(
         def footer(self) -> None:
             self.set_y(-12)
             self.set_font(font_name, size=8)
-            self.cell(0, 8, s("Page ") + str(self.page_no()) + "/{nb}", align="C")
+            self.cell(0, 8, s("Page ") + str(self.page_no()) + "/" + _TOTAL, align="C")
 
     pdf = ReportPDF()
+    glyphs: set[int] | None = None
     if font_path:
         pdf.add_font("ReportUnicode", fname=str(font_path))
-    pdf.alias_nb_pages()
+        glyphs = set(getattr(pdf.fonts["reportunicode"], "cmap"))
+    pdf.alias_nb_pages(_TOTAL)
 
     def s(val: object) -> str:
-        return _safe(val, is_unicode=is_unicode)
+        text = _safe(val, is_unicode=is_unicode)
+        # A character that the font does not have would vanish without a trace.
+        return text if glyphs is None else "".join(c if c == "\n" or ord(c) in glyphs else "?" for c in text)
 
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
@@ -91,6 +100,10 @@ def export_pdf(
         for error in errors:
             for key, value in error.items():
                 pdf.multi_cell(0, 5, s(f"{key}: {value}"), new_x="LMARGIN", new_y="NEXT")
+    if filters:
+        pdf.ln(3)
+        pdf.set_font(font_name, size=10)
+        pdf.multi_cell(0, 5, s(filters), new_x="LMARGIN", new_y="NEXT")
     if baseline_note:
         pdf.ln(3)
         pdf.set_font(font_name, size=10)
@@ -175,6 +188,11 @@ def export_pdf(
             pdf.multi_cell(0, 6, s("Tags: " + ", ".join(finding.tags)), new_x="LMARGIN", new_y="NEXT")
         for source in finding.sources:
             pdf.multi_cell(0, 6, s(f"Reported by: {source.source_tool} | {source.title} | {source.severity}"), new_x="LMARGIN", new_y="NEXT")
+            # Merged results can differ here, for example in the package or the data flow.
+            for label, text, shown in (("Description", source.description, finding.description),
+                                       ("Remediation", source.remediation, finding.remediation)):
+                if text and text != shown:
+                    pdf.multi_cell(0, 6, s(f"{label}: {text}"), new_x="LMARGIN", new_y="NEXT")
         merge_lines = finding.merge_lines()
         if merge_lines:
             pdf.multi_cell(0, 6, s("Merge explanation:\n" + "\n".join(merge_lines)), new_x="LMARGIN", new_y="NEXT")
@@ -200,7 +218,7 @@ def export_pdf(
         if target.exists() and not replace:
             raise OutputExistsError(_exists_message(target))
         os.replace(temporary, target)
-    except Exception:
+    except BaseException:  # also Ctrl-C
         try:
             os.unlink(temporary)
         except FileNotFoundError:
@@ -211,6 +229,7 @@ def export_pdf(
 
 def _safe(value: object, is_unicode: bool = True) -> str:
     text = str(value or "").expandtabs(4)
+    text = "".join(c for c in text if c == "\n" or unicodedata.category(c) != "Cc")
     if not is_unicode:
         return text.encode("latin-1", "replace").decode("latin-1")
     return text

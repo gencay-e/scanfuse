@@ -122,17 +122,17 @@ def _artifact_identity(data: dict) -> tuple[Host, Evidence | None]:
 
 def _file_observations(target: object, details: object, host: Host) -> list[Observation]:
     """An observation with the file and lines of a misconfiguration or secret. Trivy names the
-    file in `Target` and the lines in `StartLine` and `EndLine`; without a start line, none."""
+    file in `Target` and the lines in `StartLine` and `EndLine`, which can be missing."""
     if not isinstance(details, dict) or not isinstance(target, str):
         return []
     start_line = positive_int(details.get("StartLine"))
     uri = path_to_uri(target)
-    if start_line is None or uri is None:
+    if uri is None:
         return []
     return [Observation(
         host=host_key(host), source_tool="trivy",
         physical_location=PhysicalLocation(
-            uri=uri, start_line=start_line, end_line=positive_int(details.get("EndLine")),
+            uri=uri, start_line=start_line, end_line=positive_int(details.get("EndLine")) if start_line else None,
         ),
     )]
 
@@ -284,6 +284,8 @@ class TrivyParser(BaseParser):
                     references=extract_urls(vuln.get("PrimaryURL"), vuln.get("References")),
                     hosts=[host_model],
                     evidence=evidence_list,
+                    # The lock file: a retest must not take one for another.
+                    observations=_file_observations(result.get("Target"), {}, host_model) if result.get("Class") == "lang-pkgs" else [],
                     source_tool="trivy"
                 )
                 if pkg_name:

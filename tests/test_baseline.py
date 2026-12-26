@@ -345,10 +345,9 @@ def test_same_scope_stores_scope_and_compares_as_before(tmp_path):
     report = json.loads((tmp_path / "retest" / "report.json").read_text(encoding="utf-8"))
     assert [(f["title"], f["status"]) for f in report["findings"]] == [("TLS-C", "new")]
     assert [(f["title"], f["status"]) for f in report["resolved"]] == [("TLS-A", "resolved")]
-    assert report["baseline_comparison"] == {
-        "scope": "same", "differences": [], "baseline_scope": initial["scope"],
-        "note": "The baseline has the same scope as this run.",
-    }
+    note = report["baseline_comparison"].pop("note")
+    assert note.startswith("The baseline has the same scope as this run. 1 resolved finding(s) come from a tool that also reports")
+    assert report["baseline_comparison"] == {"scope": "same", "differences": [], "baseline_scope": initial["scope"]}
 
 
 @pytest.mark.parametrize("option,value,field,label", [

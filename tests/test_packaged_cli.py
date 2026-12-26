@@ -93,4 +93,4 @@ def test_packaged_csv_neutralizes_formula_prefix(tmp_path):
     with (output / "report.csv").open(newline="", encoding="utf-8") as stream:
         rows = list(csv.reader(stream))
     assert rows[1][0] == "'=1+1"
-    assert rows[1][3] == "'\n=1+1"
+    assert rows[1][3] == "'\n'=1+1"

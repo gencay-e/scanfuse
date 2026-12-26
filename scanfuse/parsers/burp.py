@@ -121,8 +121,10 @@ class BurpParser(BaseParser):
                         evidence_list.append(Evidence(type="path", data=path))
                     location = issue_elem.findtext("location", default="").strip()
                     confidence = issue_elem.findtext("confidence", default="").strip()
-                    if confidence or (location and location != path):
-                        meta = []
+                    meta = []
+                    if severity_raw == "False positive":
+                        meta.append(f"Marked as a false positive in Burp: {location or path or 'no path given'}")
+                    if meta or confidence or (location and location != path):
                         if confidence:
                             meta.append(f"Confidence: {confidence}")
                         if location and location != path:

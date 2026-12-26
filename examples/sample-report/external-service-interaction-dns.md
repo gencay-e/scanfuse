@@ -68,3 +68,17 @@ Confidence: Certain
 ```
 
 
+### burp-details
+
+Source: burp; Hosts: 127.0.0.1
+
+```
+collaboratorEvent:
+interactionType: DNS
+originIp: 127.0.0.1
+time: 2019-Jul-29 15:24:53 UTC
+lookupType: A
+lookupHost: xxxxxxxxxxxxxxxxxxxxxx.burpcollaborator.net
+```
+
+

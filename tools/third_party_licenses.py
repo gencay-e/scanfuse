@@ -8,6 +8,7 @@ the license files shipped in each package's metadata.
 import importlib.metadata as md
 import re
 import sys
+from pathlib import Path
 
 
 def runtime_requirements(name: str) -> list[str]:
@@ -76,6 +77,10 @@ def main() -> None:
                 except OSError:
                     pass
         print()
+    print("-" * 64)
+    print("GNU GENERAL PUBLIC LICENSE 3.0, which the LGPL-3.0 of fpdf2 refers to")
+    print("-" * 64)
+    print((Path(__file__).parent / "GPL-3.0.txt").read_text(encoding="utf-8").strip())
 
 
 if __name__ == "__main__":

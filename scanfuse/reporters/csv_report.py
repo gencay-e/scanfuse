@@ -2,6 +2,7 @@
 
 import csv
 import json
+import re
 import unicodedata
 from pathlib import Path
 from typing import Any
@@ -10,13 +11,21 @@ from scanfuse.models import Finding
 from scanfuse.publish import publish
 from scanfuse.reporters.json_report import JSON_SCHEMA_VERSION
 
+# A spreadsheet that splits the file at another separator, or that does not see the quotes of a
+# cell, starts a new cell after one of these characters.
+_INNER_FORMULA = re.compile(
+    r"([;,\t][\s\x22\x00-\x1f\u200b-\u200d\u2060\ufeff]*|[\r\n](?:[^\S\r\n]|[\x22\u200b-\u200d\u2060\ufeff])*(?!-[\s-]))(?=[=+\-@\uff1d\uff0b\uff0d\uff20])"
+)
 
-def csv_safe(cell: object) -> str:
+
+def csv_safe(cell: object, separator: str | None = None) -> str:
     """Neutralize spreadsheet formulas. Looks at the text after Unicode normalization, so that
     full-width '＝', leading control characters, or a leading no-break space do not get through."""
     val = "" if cell is None else str(cell)
     if not val:
         return val
+    # The separator of the file itself is safe inside a quoted cell.
+    val = _INNER_FORMULA.sub(lambda m: m[0] if m[0][0] == separator and "\t" not in m[0] else f"{m[0]}'", val)
     probe = unicodedata.normalize("NFKC", val)
     idx = 0
     while idx < len(probe) and (probe[idx].isspace() or unicodedata.category(probe[idx]).startswith("C") or probe[idx] in "\ufeff\u200b\u200c\u200d\u2060\u00a0"):
@@ -41,7 +50,8 @@ def export_csv(output_dir: Path, findings: list[Finding], errors: list[dict[str,
     def produce(staging: Path) -> list[str]:
         encoding = "utf-8-sig" if excel else "utf-8"
         with open(staging / "report.csv", "w", newline="", encoding=encoding) as f:
-            writer = csv.writer(f, delimiter=";" if excel else ",")
+            separator = ";" if excel else ","
+            writer = csv.writer(f, delimiter=separator)
             # The first eight columns keep the order of scanfuse 0.1. New columns come last.
             writer.writerow(["Title", "Severity", "CVSS", "Hosts", "Source Tool", "Description",
                              "Remediation", "Evidence", "CVSS Vector", "Port", "Identifiers",
@@ -64,7 +74,7 @@ def export_csv(output_dir: Path, findings: list[Finding], errors: list[dict[str,
                     f"{f' Remediation: {s.remediation}' if s.remediation else ''}"
                     for s in finding.sources
                 )
-                writer.writerow([csv_safe(v) for v in [
+                writer.writerow([csv_safe(v, separator) for v in [
                     finding.title, finding.severity, cvss_str, hosts_str, finding.source_tool,
                     finding.description, finding.remediation, evidence_str,
                     finding.cvss_vector, finding.port, ", ".join(finding.identifiers),

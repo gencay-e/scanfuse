@@ -32,7 +32,9 @@ Enforce message signing in the host's configuration.  On Windows, this is found 
 Signing is disabled on the remote SMB server.  This can allow man-in-the-middle attacks against the SMB server.
 
 
-**Remediation**: Enforce message signing in the host's configuration.  On Windows, this is found in the Local Security Policy.  On Samba, the setting is called 'server signing'.  See the 'see also' links for further details.
+**Remediation**:
+
+Enforce message signing in the host's configuration.  On Windows, this is found in the Local Security Policy.  On Samba, the setting is called 'server signing'.  See the 'see also' links for further details.
 
 
 ### nessus
@@ -42,7 +44,9 @@ Signing is disabled on the remote SMB server.  This can allow man-in-the-middle 
 Signing is disabled on the remote SMB server.  This can allow man-in-the-middle attacks against the SMB server.
 
 
-**Remediation**: Enforce message signing in the host's configuration.  On Windows, this is found in the Local Security Policy.  On Samba, the setting is called 'server signing'.  See the 'see also' links for further details.
+**Remediation**:
+
+Enforce message signing in the host's configuration.  On Windows, this is found in the Local Security Policy.  On Samba, the setting is called 'server signing'.  See the 'see also' links for further details.
 
 
 ## Merge explanation

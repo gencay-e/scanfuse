@@ -98,7 +98,7 @@ Pass one or more scan files, or `-` to read standard input. Format detection (`-
 
 ### What is not imported
 
-Some fields stay in the original file only: Nuclei interaction and fuzzing data, ZAP requests and responses of "XML plus" reports, Semgrep fixes and code lines, SARIF code flows, Semgrep warnings about files it parsed only in part, the references of Nessus compliance checks, and the CVSS of Grype's related vulnerabilities. Suppressed SARIF results are imported like active ones. Keep the scanner files next to the report.
+Some fields stay in the original file only: Nuclei interaction and fuzzing data, ZAP requests and responses of "XML plus" reports, Semgrep fixes and code lines, SARIF code flows, Semgrep warnings about files it parsed only in part, the references of Nessus compliance checks, compliance checks that passed (scanfuse prints their number), and the CVSS of Grype's related vulnerabilities. Suppressed SARIF results are imported like active ones. Keep the scanner files next to the report.
 
 ### CVSS selection for Grype and Trivy
 
@@ -187,8 +187,8 @@ scanfuse trivy.json grype.json --merge-packages -o report
 Processing order:
 
 1. `--host` filter on raw parsed findings (dropping non-matching observations and attributed evidence so merged scores reflect only selected hosts).
-2. Deduplication.
-3. `overrides` and `exclusions` from configuration.
+2. `overrides` and `exclusions` from configuration.
+3. Deduplication.
 4. `--baseline` retest comparison (when enabled).
 5. `ignore_titles` from configuration.
 6. `--min-severity`.
@@ -202,7 +202,7 @@ Processing order:
 ```json
 {
   "schema_version": 2,
-  "tool_version": "1.4.0",
+  "tool_version": "1.5.0",
   "complete": true,
   "scope": {
     "scanner_families": ["zap"],
@@ -260,6 +260,7 @@ Fields that are empty or unknown (`input_file`, `input_files`, `merge`, `logical
 `scope` records what the run covered:
 
 * `scanner_families`: input formats (parser names such as `nmap` or `sarif`) of the files that were read, also when they had no findings.
+* `sarif_tools`: names of the tools that wrote the SARIF files. Left out without SARIF.
 * `host_filter` and `min_severity`: the `--host` value (lower case) and `--min-severity` level, or `null`.
 * `config_fingerprint`: SHA-256 of the validated `ignore_titles`, `overrides`, and `exclusions` as canonical JSON (sorted keys, no spaces). The value above is the fingerprint of an empty configuration. Template, output, and CSV options do not change findings and are not included.
 
@@ -281,7 +282,7 @@ Result `locations` list file locations first: each observation with a file locat
 
 ### PDF (`report.pdf`)
 
-A paged PDF report with severity summary counts, import error notices, per-finding pages with hosts, tags, source summaries, and evidence capped at 12,000 characters per item. It uses installed system Unicode fonts (Arial/Segoe UI on Windows, DejaVu/FreeSans/Liberation on Linux, Arial on macOS), falling back to Latin-1 replacement (`?`) when no Unicode font is present.
+A paged PDF report with severity summary counts, import error notices, per-finding pages with hosts, tags, source summaries, and evidence capped at 12,000 characters per item. It uses installed system Unicode fonts (Arial/Segoe UI on Windows, DejaVu/FreeSans/Liberation on Linux, Arial on macOS), falling back to Latin-1 when no Unicode font is present. A character that the font does not have, for example Chinese with Arial, appears as `?`; the HTML report shows all characters.
 
 ## Configuration (`.scanfuse.yaml`)
 
@@ -311,6 +312,7 @@ exclusions:
 * `port` matches the numeric port when given without protocol (`80` matches `80/tcp`) or exact string otherwise.
 * `host` matches IP or host name case-insensitively with `*` and `?` wildcards.
 * `source_tool` and `title` match case-insensitively (substring, or wildcard if `*`, `?`, or `[` is present); `location` matches observation locations case-sensitively.
+* Rules apply to each finding before merging. A rule for one host or tool leaves the same finding of other hosts and tools alone; a merged finding then has the highest remaining severity. A single finding that covers several places, such as a ZAP alert with many URLs, matches only if all of them match.
 * Every rule requires at least one match key. `severity` and `tags` are allowed only in `overrides`.
 
 ## Retest baseline comparison (`--baseline`)
@@ -324,16 +326,21 @@ scanfuse retest.xml --baseline initial/report.json -o retest
 
 * Active findings matching an entry in the baseline are marked `unchanged`; new ones are marked `new`.
 * Baseline findings absent from a **complete** retest are marked `resolved` (and filtered through current `--host`, configuration, and `--min-severity` settings). Incomplete retest runs never mark findings resolved.
+* A finding whose places or ids changed only in part stays `unchanged`: title and port are equal, at least one host and place are the same, and CVE and tool ids do not contradict each other. A ZAP alert with one more URL is an example.
+* A host that was offline or not scanned looks like a fixed one. If a host of the baseline has no finding at all in the retest, scanfuse names it. It also names a host (for a web scanner, a port) on which a tool found something before and nothing now. If you leave out one of several files of the same tool in a code scan, it only notices when that tool finds nothing at all. A smaller port range (`nmap -p`) is not noticed.
+* The line is part of the place. If code only moved, for example because a line was inserted above it, the finding is `resolved` at the old line and `new` at the other one. scanfuse then prints how many resolved findings have a new one with the same title or rule in the same file or on the same host: compare these before you report a fix. A renamed file, a new title for the same rule, a random value in the address, and a new image tag with a new CWE look the same. A newer scanner version can also give a problem another name and ID. scanfuse cannot tell, so it prints how many resolved findings come from a tool that also reports something new on the same host.
+* The folder that was scanned (SARIF `originalUriBaseIds`), the image name before the path in Grype's SARIF, and a version or digest after `@` in a SARIF logical name do not count. A tool that writes absolute paths itself, such as ESLint, has to run in the same folder.
+* CSV and SARIF reports do not contain `resolved` findings; scanfuse prints how many there are.
 * Comparison uses the merge identity (without host names), so a finding remains `unchanged` if its IP/host label changes while title, IDs, port, and places match.
 * Line and column ranges count only when both reports recorded them. Reports from earlier scanfuse versions have no columns for Semgrep and SARIF findings, so a finding whose only change is the added range stays `unchanged`. If such an old baseline merged two hits on one line into one finding, both hits of the retest are `unchanged`. Between two reports that both have ranges, a hit in another column of the same line is `new`, and the old one is `resolved`.
 * SARIF logical names next to a file or URL location (`src/a.py:5 [pkg.mod.handler]`) count the same way: only when both findings have them. A baseline from a scanfuse version that wrote only `src/a.py:5` keeps such a finding `unchanged`, also when the retest has several functions on that line. Between two reports that both have logical names, a result in another function is `new`, and the old one is `resolved`.
 
 SARIF results can carry their own `baselineState`. scanfuse maps `new` to `new`, `unchanged` and `updated` to `unchanged`, and `absent` to `resolved`; results with an `absent` state are never active findings. How these states combine with `--baseline`:
 
-* **Without `--baseline`:** active results keep the status from their `baselineState`, and the `absent` results form the `resolved` list (after `--host`, deduplication, configuration, and `--min-severity`). This also holds for an incomplete run.
+* **Without `--baseline`:** active results keep the status from their `baselineState`, and the `absent` results form the `resolved` list (after `--host`, configuration, deduplication, and `--min-severity`). This also holds for an incomplete run.
 * **With `--baseline`:** the baseline comparison takes precedence. Every active result gets `unchanged`, `new`, or no status from the comparison, whatever its `baselineState` says. The `absent` results are dropped: they are neither active findings nor `resolved`. The `resolved` list holds only baseline findings that no active finding matches, so an `absent` result that is in the baseline is `resolved` because it is missing from the active findings, and an `absent` result that is not in the baseline appears nowhere. An incomplete retest, or a baseline that cannot be read, gives an empty `resolved` list.
 
-scanfuse compares the `scope` stored in the baseline with the scope of the retest (scanner families, `--host`, `--min-severity`, and configuration fingerprint; the scanfuse version is not compared):
+scanfuse compares the `scope` stored in the baseline with the scope of the retest (scanner families, names of the tools that wrote SARIF files, `--host`, `--min-severity`, and configuration fingerprint; the scanfuse version is not compared):
 
 * **Same scope:** statuses work as described above.
 * **Different scope:** scanfuse prints a warning, sets `baseline_comparison.scope` to `different`, and shows the mismatch in the Markdown, HTML, PDF, and CSV status outputs. It then compares only inside the scope both runs share, so a finding never becomes `new` or `resolved` just because the filters, scanners, or configuration changed:

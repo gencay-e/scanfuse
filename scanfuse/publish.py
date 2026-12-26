@@ -4,14 +4,33 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import tempfile
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 
 class OutputExistsError(Exception):
     """The output directory already contains files that would be overwritten."""
+
+
+@contextmanager
+def _no_interruption() -> Iterator[None]:
+    """Ctrl-C and SIGTERM do nothing while the files are replaced, which takes a moment. The
+    standalone program gets each signal twice: the second one would interrupt the recovery."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    signals = (signal.SIGINT, signal.SIGTERM)
+    before = [signal.signal(number, signal.SIG_IGN) for number in signals]
+    try:
+        yield
+    finally:
+        for number, handler in zip(signals, before, strict=True):
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)
 
 
 def _sha256(path: Path) -> str:
@@ -94,24 +113,25 @@ def publish(output_dir: Path, kind: str, produce: Callable[[Path], list[str]], r
                 shutil.copy2(target, backup / name)
                 originals.add(name)
 
-        try:
-            for name in names:
-                os.replace(staging / name, output_dir / name)
-            os.replace(staged_manifest, manifest)
-            for name in stale_names:
-                (output_dir / name).unlink(missing_ok=True)
-        except Exception:
+        with _no_interruption():
             try:
-                for name in affected:
-                    target = output_dir / name
-                    if name in originals:
-                        shutil.copy2(backup / name, target)
-                    else:
-                        target.unlink(missing_ok=True)
-            except Exception as rollback_error:
-                keep_staging = True
-                raise OSError(f"Report recovery failed; backups retained in {backup}") from rollback_error
-            raise
+                for name in names:
+                    os.replace(staging / name, output_dir / name)
+                os.replace(staged_manifest, manifest)
+                for name in stale_names:
+                    (output_dir / name).unlink(missing_ok=True)
+            except BaseException:
+                try:
+                    for name in affected:
+                        target = output_dir / name
+                        if name in originals:
+                            shutil.copy2(backup / name, target)
+                        else:
+                            target.unlink(missing_ok=True)
+                except BaseException as rollback_error:
+                    keep_staging = True
+                    raise OSError(f"Report recovery failed; backups retained in {backup}") from rollback_error
+                raise
         return names
     finally:
         if not keep_staging:

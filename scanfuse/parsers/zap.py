@@ -1,4 +1,6 @@
+import html
 import ipaddress
+import re
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
 
@@ -14,6 +16,12 @@ from scanfuse.parsers.base import (
     extract_urls,
     html_to_text,
 )
+
+
+def _other_info(text: str) -> str:
+    """ZAP quotes parts of the page here, such as comments and scripts: remove only its own <p> and <br>."""
+    text = html.unescape(re.sub(r"(?i)</?p>|<br ?/?>", "\n", text)).replace("\xa0", " ")
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
 def _is_ip(value: str) -> bool:
@@ -57,7 +65,7 @@ def _instance_text(elem: ET.Element) -> str:
         if value:
             lines.append(f"{label}: {value}")
     if elem.tag == "instance":
-        other = html_to_text(elem.findtext("otherinfo", default=""))
+        other = _other_info(elem.findtext("otherinfo", default=""))
         if other:
             lines.append(f"Other info: {other}")
     return "\n".join(lines)
@@ -84,7 +92,11 @@ class ZapParser(BaseParser):
                 "3": "High"
             }
 
+            stopped = None
             for event, site_elem in context:
+                if event == "end" and site_elem.tag == "stoppingInsight":
+                    reason = " ".join((site_elem.findtext("description") or site_elem.findtext("reason") or "").split())
+                    stopped = f"ZAP stopped the scan early: {reason or 'no reason given'}"
                 if event == "end" and site_elem.tag == "site":
                     host_val = site_elem.get("host", "unknown")
                     port_raw = site_elem.get("port")
@@ -111,10 +123,20 @@ class ZapParser(BaseParser):
                         severity = risk_map.get(riskcode, "Info")
 
                         desc = html_to_text(alert_elem.findtext("desc", default=""))
+                        false_positive = alert_elem.findtext("confidence", default="").strip() == "0"
+                        if false_positive:
+                            severity = "Info"
                         solution = html_to_text(alert_elem.findtext("solution", default=""))
                         reference_text = alert_elem.findtext("reference", default="")
 
                         evidence_list = []
+                        if false_positive:
+                            # Not in the description: ZAP lists the same alert twice when only some
+                            # of its requests are false positives, and both entries are merged.
+                            evidence_list.append(Evidence(
+                                type="other-info",
+                                data="Marked as a false positive in ZAP for at least one request.",
+                            ))
                         observations: list[Observation] = []
                         site = host_key(host_model)
                         instances_elem = alert_elem.find("instances")
@@ -131,7 +153,7 @@ class ZapParser(BaseParser):
                             text = _instance_text(inst)
                             if text:
                                 evidence_list.append(Evidence(type="http-request", data=text))
-                        other_info = html_to_text(alert_elem.findtext("otherinfo", default=""))
+                        other_info = _other_info(alert_elem.findtext("otherinfo", default=""))
                         if other_info:
                             evidence_list.append(Evidence(type="other-info", data=other_info))
 
@@ -161,6 +183,11 @@ class ZapParser(BaseParser):
 
                     site_elem.clear()
                     root.clear()
+
+            if stopped and findings:
+                raise PartialImportError(stopped, findings)
+            if stopped:
+                raise ValueError(stopped)
 
         except ET.ParseError as e:
             message = f"Invalid XML in {file_path}: {e}"

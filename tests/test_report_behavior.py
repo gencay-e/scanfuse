@@ -486,7 +486,7 @@ def test_location_is_in_index_html_search_and_csv(tmp_path):
     assert "(no-place.md) (Source" in index
     page = (tmp_path / "out" / "report.html").read_text(encoding="utf-8")
     assert 'data-title="csrf 10.0.0.1 /other.php"' in page
-    assert "Search by title, location or ID..." in page
+    assert "Search by title, host, location or ID..." in page
     engine.export_csv(findings, excel=True)
     with (tmp_path / "out" / "report.csv").open(newline="", encoding="utf-8-sig") as stream:
         rows = list(csv.reader(stream, delimiter=";"))

@@ -89,7 +89,7 @@ class NucleiParser(BaseParser):
                 except json.JSONDecodeError:
                     pass
             if not findings:
-                raise ValueError("Not a valid Nuclei JSON/JSONL file. If this is another tool's output, set --format.")
+                raise ValueError("Not a valid Nuclei JSON/JSONL file. The file may be cut off. If it is another tool's output, set --format.")
 
         if invalid_lines:
             raise PartialImportError(f"Invalid JSON on line {invalid_lines[0]}", findings)
@@ -98,12 +98,16 @@ class NucleiParser(BaseParser):
 
     @staticmethod
     def _looks_like_nuclei(data: object) -> bool:
-        """A Nuclei result has at least one of these keys. Other JSON objects are not findings."""
-        return isinstance(data, dict) and any(
-            key in data for key in ("template-id", "info", "matched-at")
-        )
+        """A Nuclei result has at least one of these keys. Other JSON objects are not findings;
+        Postman and OpenAPI files have an `info` as well."""
+        if not isinstance(data, dict):
+            return False
+        return any(key in data for key in ("template-id", "templateID", "matched-at", "matched")) or (
+            "info" in data and not any(key in data for key in ("item", "openapi", "swagger", "paths")))
 
     def _parse_dict(self, data: dict) -> Finding:
+        # Older Nuclei versions used other names.
+        data = {_OLD_KEYS.get(key, key): value for key, value in data.items()}
         info = data.get("info")
         if not isinstance(info, dict):
             info = {}
@@ -153,15 +157,17 @@ class NucleiParser(BaseParser):
         host_raw = data.get("host")
         if host_raw is not None and not isinstance(host_raw, str):
             raise ValueError("Nuclei 'host' must be a string")
-        matched_at = data.get("matched-at")
+        matched_at = data.get("matched-at") or data.get("matched") or data.get("url")
+        if isinstance(matched_at, str) and matched_at.startswith(("/http://", "/https://")):
+            matched_at = matched_at[1:]  # as some versions write `url`
         hostname = None
         host_val, host_port, host_is_url = (
-            _split_endpoint(host_raw) if isinstance(host_raw, str) else (None, None, False)
+            split_endpoint(host_raw) if isinstance(host_raw, str) else (None, None, False)
         )
-        matched_host, matched_port, _matched_is_url = (
-            _split_endpoint(matched_at) if isinstance(matched_at, str) else (None, None, False)
+        matched_host, matched_port, matched_is_url = (
+            split_endpoint(matched_at) if isinstance(matched_at, str) else (None, None, False)
         )
-        port = host_port if host_port is not None else matched_port
+        port = host_port
         if port is None and data.get("port") is not None and not isinstance(data.get("port"), bool):
             try:
                 candidate = int(str(data["port"]).split("/", 1)[0])
@@ -169,6 +175,14 @@ class NucleiParser(BaseParser):
                     port = candidate
             except ValueError:
                 pass
+        # `host` and `port` are the target. What was checked can have another port on the same host:
+        # a template with its own port (`{{Host}}:8009`) or a redirect to https.
+        same_host = matched_host and matched_host.casefold() in {str(n).casefold() for n in (host_val, ip) if n}
+        if same_host or port is None:
+            if matched_port is not None:
+                port = matched_port
+            elif matched_is_url and matched_host:
+                port = 443 if str(matched_at).strip().lower().startswith("https:") else 80
         if port is None:
             for endpoint in (matched_at, host_raw):
                 if isinstance(endpoint, str):
@@ -189,6 +203,8 @@ class NucleiParser(BaseParser):
                 hostname = host_val
         elif host_val and ip and host_val != ip:
             hostname = host_val
+        elif not host_val and matched_host and not _is_ip(matched_host):
+            hostname = matched_host
         if not ip:
             ip = "unknown"
         if ip == "unknown" and not hostname and matched_host:
@@ -210,7 +226,11 @@ class NucleiParser(BaseParser):
             if resp:
                 ev_text += f"\nResponse:\n{resp}"
             evidence_list.append(Evidence(type="http-request", data=ev_text.strip()))
-        elif matched_at:
+        # A redirect can lead to another host than the target.
+        elsewhere = matched_host and matched_host.casefold() not in {
+            str(name).casefold() for name in (ip, hostname, host_val)
+        }
+        if matched_at and (elsewhere or not (req or resp)):
             evidence_list.append(Evidence(type="match", data=f"Matched at: {matched_at}"))
 
         # One template can report several results at the same URL that differ only here, for
@@ -231,7 +251,7 @@ class NucleiParser(BaseParser):
         cwes = [cwe_id(c) for c in cwe_raw] if isinstance(cwe_raw, list) else [cwe_id(cwe_raw)]
         identifiers = clean_ids(
             f"nuclei-template:{template_id}" if data.get("template-id") else None,
-            cve_ids(classification.get("cve-id")),
+            cve_ids(classification.get("cve-id")) or cve_ids(template_id),
             cwes,
         )
 
@@ -261,6 +281,10 @@ class NucleiParser(BaseParser):
         )
 
 
+_OLD_KEYS = {"templateID": "template-id", "matched": "matched-at", "matcher_name": "matcher-name",
+             "extractor_name": "extractor-name", "extracted_results": "extracted-results"}
+
+
 def _is_unmatched(data: dict) -> bool:
     """With `-matcher-status` Nuclei also writes a result for every template that did not match."""
     return data.get("matcher-status") is False
@@ -274,7 +298,7 @@ def _is_ip(value: str) -> bool:
         return False
 
 
-def _split_endpoint(raw: str) -> tuple[str | None, int | None, bool]:
+def split_endpoint(raw: str) -> tuple[str | None, int | None, bool]:
     """Return `(host, port, is_http_url)` from a URL or network `host:port` string."""
     text = raw.strip()
     if not text:

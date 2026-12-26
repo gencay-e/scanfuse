@@ -1,24 +1,28 @@
 import ipaddress
 import math
 import xml.etree.ElementTree as ET
+from pathlib import Path
+from urllib.parse import urlsplit
 
 import defusedxml.ElementTree as defused_et
 
-from scanfuse.models import Evidence, Finding, Host
+from scanfuse.models import Evidence, Finding, Host, Observation, host_key
 from scanfuse.parsers.base import (
     BaseParser,
     PartialImportError,
     clean_ids,
     cve_ids,
     cwe_id,
+    cwe_ids_from_text,
     extract_urls,
 )
 
 _COMPLIANCE = "{http://www.nessus.org/cm}compliance-"
 
 # Score and vector elements per CVSS version, newest first.
-_CVSS_FIELDS = (("cvss4_base_score", "cvss4_vector"), ("cvss3_base_score", "cvss3_vector"),
-                ("cvss_base_score", "cvss_vector"))
+_CVSS_FIELDS = (("cvss4_base_score", "cvss4_vector"), ("cvssv4", "cvssv4_vector"),
+                ("cvss3_base_score", "cvss3_vector"), ("cvssv3", "cvssv3_vector"),
+                ("cvss_base_score", "cvss_vector"), ("cvss", "cvss_vector"))
 
 
 def _select_nessus_cvss(item: ET.Element) -> tuple[float | None, str | None]:
@@ -37,9 +41,31 @@ def _select_nessus_cvss(item: ET.Element) -> tuple[float | None, str | None]:
     return None, fallback_vector
 
 
+def site_name(value: str | None) -> tuple[str, str | None]:
+    """Host name and path. Tenable Web App Scanning writes the address of the site
+    (`https://shop.test/app1`) as the name of the host."""
+    text = (value or "").strip()
+    if not text.lower().startswith(("http://", "https://")):
+        return text, None
+    try:
+        address = urlsplit(text)
+        return address.hostname or text, address.path if address.path != "/" else None
+    except ValueError:
+        return text, None
+
+
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
 class NessusParser(BaseParser):
     def parse(self, file_path: str) -> list[Finding]:
         findings = []
+        passed = 0
         try:
             context = iter(defused_et.iterparse(file_path, events=("start", "end")))
 
@@ -75,13 +101,15 @@ class NessusParser(BaseParser):
                                 if value and value != "unknown" and value not in host_ips:
                                     host_ips.append(value)
                             elif name == "host-fqdn":
-                                host_fqdn = tag.text
+                                host_fqdn = site_name(tag.text)[0] or None
+                                if host_fqdn and _is_ip(host_fqdn):
+                                    host_fqdn = None  # a site without a name: the report name has the IP
                             elif name == "operating-system":
                                 host_os = tag.text
 
                     # ReportHost names are commonly DNS names even when host-ip is present
                     # without a separate host-fqdn tag. Keep a non-IP name as fallback FQDN.
-                    report_name = (report_host.get("name") or "").strip()
+                    report_name, site_path = site_name(report_host.get("name"))
                     if not host_fqdn and report_name and report_name.lower() != "unknown":
                         try:
                             ipaddress.ip_address(report_name)
@@ -102,6 +130,11 @@ class NessusParser(BaseParser):
 
                     # Extract Report Items (Findings)
                     for item in report_host.findall("ReportItem"):
+                        # A passed check is no finding. It would merge with the same check that
+                        # failed on another host, and that host would count as affected.
+                        if item.findtext(f"{_COMPLIANCE}result", default="").strip().upper() == "PASSED":
+                            passed += 1
+                            continue
                         sev_num = item.get("severity", "0")
                         severity = severity_map.get(sev_num, "Info")
 
@@ -123,7 +156,7 @@ class NessusParser(BaseParser):
                         evidence_list = []
 
                         port = item.get("port", "0")
-                        protocol = item.get("protocol", "")
+                        protocol = item.get("protocol", "").lower()
                         if port != "0":
                             port_text = f"Port: {port}/{protocol}"
                             svc_name = item.get("svc_name")
@@ -148,6 +181,7 @@ class NessusParser(BaseParser):
                             f"nessus-plugin:{plugin_id}" if plugin_id else None,
                             cve_ids([c.text for c in item.findall("cve")]),
                             [cwe_id(c.text) for c in item.findall("cwe")],
+                            cwe_ids_from_text(*(x.text for x in item.findall("xref"))),
                         )
 
                         finding = Finding(
@@ -158,10 +192,12 @@ class NessusParser(BaseParser):
                             cvss_score=cvss_val,
                             cvss_vector=cvss_vector,
                             hosts=hosts,
+                            observations=[Observation(host=host_key(host), location=site_path, source_tool="nessus")
+                                          for host in hosts] if site_path else [],
                             evidence=evidence_list,
                             source_tool="nessus",
                             identifiers=identifiers,
-                            references=extract_urls(item.findtext("see_also", default="")),
+                            references=extract_urls([link.text for link in item.findall("see_also")]),
                             port=f"{port}/{protocol}" if port != "0" else None,
                         )
                         findings.append(finding)
@@ -177,4 +213,5 @@ class NessusParser(BaseParser):
         except OSError as e:
             raise ValueError(f"File I/O error reading {file_path}: {e}")
 
+        self.notes = (f"{Path(file_path).name}: {passed} passed compliance check(s) are not in the report.",) if passed else ()
         return findings

@@ -4,6 +4,10 @@
 Complete. All inputs were read.
 
 
+## Filters
+This report is filtered: only severity Medium and higher.
+
+
 ## Executive Summary
 Total Findings: 50
 

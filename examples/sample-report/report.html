@@ -2,7 +2,7 @@
 <html lang='en'>
 <head>
 <meta charset='utf-8'>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-TKXRk8Ab/p5HtITma//qDl9U8GJE6tX2o2B4delGR9k='; style-src 'sha256-PnNCjVERdfULPe9JtaUWyhG5DgV09RiKoT6SIIdptXI='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Lno+9UslxK6BnZIDDHJPHGDHqMxsWxnSXEm6ue+0XBs='; style-src 'sha256-mBFU3uEJO7ZE9gifLqpJGg6SB76vTY0+K0GwG+wpxQM='; base-uri 'none'; form-action 'none'">
 <meta name='viewport' content='width=device-width, initial-scale=1'>
 <meta name='color-scheme' content='light dark'>
 <title>Pentest Report</title>
@@ -16,6 +16,8 @@
 @media print {
   :root { --fg: #24292f !important; --bg: #ffffff !important; --muted-bg: #f6f8fa !important; --border: #d0d7de !important; --head-bg: #eaeef2 !important; --link: #0969da !important; color-scheme: light !important; }
   .filter-bar { display: none !important; }
+  /* Paper does not scroll. */
+  pre { white-space: pre-wrap !important; overflow: visible !important; }
 }
 body { font-family: system-ui, sans-serif; margin: 40px auto; max-width: 900px; padding: 0 12px; line-height: 1.6; color: var(--fg); background: var(--bg); overflow-wrap: anywhere; }
 a { color: var(--link); }
@@ -28,12 +30,13 @@ hr { margin: 40px 0; border: 0; border-top: 2px solid var(--border); }
 .filter-bar { padding: 15px; background: var(--muted-bg); border: 1px solid var(--border); margin-bottom: 20px; border-radius: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .incomplete-banner { padding: 12px 15px; margin-bottom: 20px; border: 2px solid #cf222e; border-radius: 4px; background: var(--muted-bg); }
 .filter-bar input, .filter-bar select { padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); }
+.filter-bar input { width: 20rem; max-width: 100%; box-sizing: border-box; }
 </style>
 </head>
 <body>
 
 <div class="filter-bar">
-  <input type="text" id="searchTitle" placeholder="Search by title or location..." aria-label="Search by title or location">
+  <input type="text" id="searchTitle" placeholder="Search by title, host, location or ID..." aria-label="Search by title, host, location or ID">
   <select id="filterSeverity" aria-label="Filter by severity">
     <option value="All">All Severities</option>
     <option value="Critical">Critical</option>
@@ -42,6 +45,7 @@ hr { margin: 40px 0; border: 0; border-top: 2px solid var(--border); }
     <option value="Low">Low</option>
     <option value="Info">Info</option>
   </select>
+  <span id="filterCount" role="status"></span>
   <label for="reportTheme">Theme</label>
   <select id="reportTheme">
     <option value="system">System</option>
@@ -70,19 +74,41 @@ themeSelector.addEventListener('change', () => {
 });
 document.getElementById('searchTitle').addEventListener('input', filterFindings);
 document.getElementById('filterSeverity').addEventListener('change', filterFindings);
+// The entries of the findings overview by the finding they link to. The script runs before the
+// report is parsed, so they are collected later.
+const overview = new Map();
+document.addEventListener('DOMContentLoaded', () => {
+  const ids = new Set([...document.querySelectorAll('.finding-block')].map(el => el.id));
+  document.querySelectorAll('li > a[href^="#"]').forEach(link => {
+    const id = link.getAttribute('href').slice(1);
+    if (ids.has(id) && !overview.has(id)) overview.set(id, link.closest('li'));
+  });
+});
+// "Back" can restore the fields without an event.
+window.addEventListener('pageshow', filterFindings);
 function filterFindings() {
   const search = document.getElementById('searchTitle').value.toLowerCase();
   const sev = document.getElementById('filterSeverity').value;
-  document.querySelectorAll('.finding-block').forEach(el => {
+  const blocks = document.querySelectorAll('.finding-block');
+  let shown = 0;
+  blocks.forEach(el => {
     const titleMatch = el.getAttribute('data-title').includes(search);
     const sevMatch = sev === 'All' || el.getAttribute('data-severity') === sev;
-    el.style.display = (titleMatch && sevMatch) ? 'block' : 'none';
+    const visible = titleMatch && sevMatch;
+    if (visible) shown += 1;
+    el.style.display = visible ? 'block' : 'none';
+    const entry = overview.get(el.id);
+    if (entry) entry.style.display = visible ? '' : 'none';
   });
+  document.getElementById('filterCount').textContent =
+    (search || sev !== 'All') ? `${shown} of ${blocks.length} findings` : '';
 }
 </script>
 <h1>Pentest Report Summary</h1>
 <h2>Import status</h2>
 <p>Complete. All inputs were read.</p>
+<h2>Filters</h2>
+<p>This report is filtered: only severity Medium and higher.</p>
 <h2>Executive Summary</h2>
 <p>Total Findings: 50</p>
 <h3>Risk Matrix</h3>
@@ -177,7 +203,7 @@ function filterFindings() {
 <li>10.31.112.24 (qa3app04)</li>
 <li>10.31.112.23 (qa3app03)</li>
 </ul>
-<div id="cross-site-request-forgery" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/xss-reflected.php"><hr>
+<div id="cross-site-request-forgery" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/xss-reflected.php zap-plugin:10014 10.2.100.1"><hr>
 <h1>Cross Site Request Forgery</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: zap</p>
@@ -226,7 +252,7 @@ Check the HTTP Referer header to see if the request originated from an expected 
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>Request: http://10.2.100.1/demo/XSS-reflected.php
 </code></pre></div>
-<div id="cross-site-request-forgery-1" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/ldapinjection.php"><hr>
+<div id="cross-site-request-forgery-1" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/ldapinjection.php zap-plugin:10014 10.2.100.1"><hr>
 <h1>Cross Site Request Forgery</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: zap</p>
@@ -275,7 +301,7 @@ Check the HTTP Referer header to see if the request originated from an expected 
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>Request: http://10.2.100.1/demo/LDAPInjection.php
 </code></pre></div>
-<div id="cross-site-request-forgery-2" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/evalinjection.php"><hr>
+<div id="cross-site-request-forgery-2" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/evalinjection.php zap-plugin:10014 10.2.100.1"><hr>
 <h1>Cross Site Request Forgery</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: zap</p>
@@ -324,7 +350,7 @@ Check the HTTP Referer header to see if the request originated from an expected 
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>Request: http://10.2.100.1/demo/EvalInjection.php
 </code></pre></div>
-<div id="cross-site-request-forgery-3" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/sqli.php"><hr>
+<div id="cross-site-request-forgery-3" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/sqli.php zap-plugin:10014 10.2.100.1"><hr>
 <h1>Cross Site Request Forgery</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: zap</p>
@@ -373,7 +399,7 @@ Check the HTTP Referer header to see if the request originated from an expected 
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>Request: http://10.2.100.1/demo/SQLI.php
 </code></pre></div>
-<div id="cross-site-request-forgery-4" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/xss-cookie.php"><hr>
+<div id="cross-site-request-forgery-4" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/xss-cookie.php zap-plugin:10014 10.2.100.1"><hr>
 <h1>Cross Site Request Forgery</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: zap</p>
@@ -422,7 +448,7 @@ Check the HTTP Referer header to see if the request originated from an expected 
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>Request: http://10.2.100.1/demo/XSS-cookie.php
 </code></pre></div>
-<div id="cross-site-request-forgery-5" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/xpathinjection.php"><hr>
+<div id="cross-site-request-forgery-5" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/xpathinjection.php zap-plugin:10014 10.2.100.1"><hr>
 <h1>Cross Site Request Forgery</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: zap</p>
@@ -471,7 +497,7 @@ Check the HTTP Referer header to see if the request originated from an expected 
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>Request: http://10.2.100.1/demo/XPathInjection.php
 </code></pre></div>
-<div id="cross-site-request-forgery-6" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/formatstring.php"><hr>
+<div id="cross-site-request-forgery-6" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/formatstring.php zap-plugin:10014 10.2.100.1"><hr>
 <h1>Cross Site Request Forgery</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: zap</p>
@@ -520,7 +546,7 @@ Check the HTTP Referer header to see if the request originated from an expected 
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>Request: http://10.2.100.1/demo/FormatString.php
 </code></pre></div>
-<div id="cross-site-request-forgery-7" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/oscommandinjection.php"><hr>
+<div id="cross-site-request-forgery-7" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/oscommandinjection.php zap-plugin:10014 10.2.100.1"><hr>
 <h1>Cross Site Request Forgery</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: zap</p>
@@ -569,7 +595,7 @@ Check the HTTP Referer header to see if the request originated from an expected 
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>Request: http://10.2.100.1/demo/OSCommandInjection.php
 </code></pre></div>
-<div id="directory-browsing" class="finding-block" data-severity="Medium" data-title="directory browsing 10.2.100.1 /demo/directoryindexing/"><hr>
+<div id="directory-browsing" class="finding-block" data-severity="Medium" data-title="directory browsing 10.2.100.1 /demo/directoryindexing/ zap-plugin:0 10.2.100.1"><hr>
 <h1>Directory browsing</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: zap</p>
@@ -597,7 +623,7 @@ Check the HTTP Referer header to see if the request originated from an expected 
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>Request: http://10.2.100.1/demo/DirectoryIndexing/
 </code></pre></div>
-<div id="path-traversal" class="finding-block" data-severity="High" data-title="path traversal 10.2.100.1 /demo/pathtraversal.php?action=%5cwindows%5csystem.ini [action parameter]"><hr>
+<div id="path-traversal" class="finding-block" data-severity="High" data-title="path traversal 10.2.100.1 /demo/pathtraversal.php?action=%5cwindows%5csystem.ini [action parameter] zap-plugin:6 10.2.100.1"><hr>
 <h1>Path Traversal</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>Source</strong>: zap</p>
@@ -644,7 +670,7 @@ Attack: null
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>%5cWindows%5csystem.ini
 </code></pre></div>
-<div id="sql-injection-fingerprinting" class="finding-block" data-severity="High" data-title="sql injection fingerprinting 10.2.100.1 /demo/sqli2.php [username parameter]"><hr>
+<div id="sql-injection-fingerprinting" class="finding-block" data-severity="High" data-title="sql injection fingerprinting 10.2.100.1 /demo/sqli2.php [username parameter] zap-plugin:40004 10.2.100.1"><hr>
 <h1>SQL Injection Fingerprinting</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>Source</strong>: zap</p>
@@ -685,7 +711,7 @@ Attack: 1'INJECTED_PARAM
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>SQL
 </code></pre></div>
-<div id="sql-injection" class="finding-block" data-severity="High" data-title="sql injection 10.2.100.1 /demo/sqli2.php [username parameter]"><hr>
+<div id="sql-injection" class="finding-block" data-severity="High" data-title="sql injection 10.2.100.1 /demo/sqli2.php [username parameter] zap-plugin:40005 10.2.100.1"><hr>
 <h1>SQL Injection</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>Source</strong>: zap</p>
@@ -727,7 +753,7 @@ Attack: 1%27INJECTED_PARAM'INJECTED_PARAM
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>SQL
 </code></pre></div>
-<div id="cross-site-scripting" class="finding-block" data-severity="High" data-title="cross site scripting 10.2.100.1 /demo/evalinjection2.php [command parameter]"><hr>
+<div id="cross-site-scripting" class="finding-block" data-severity="High" data-title="cross site scripting 10.2.100.1 /demo/evalinjection2.php [command parameter] zap-plugin:40012 10.2.100.1"><hr>
 <h1>Cross Site Scripting</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>Source</strong>: zap</p>
@@ -776,7 +802,7 @@ For every web page that is generated, use and specify a character encoding such 
 Parameter: command
 Attack: &lt;/pre&gt;&lt;script&gt;alert(1);&lt;/script&gt;&lt;pre&gt;
 </code></pre></div>
-<div id="cross-site-scripting-1" class="finding-block" data-severity="High" data-title="cross site scripting 10.2.100.1 /demo/xss-reflected2.php [username parameter]"><hr>
+<div id="cross-site-scripting-1" class="finding-block" data-severity="High" data-title="cross site scripting 10.2.100.1 /demo/xss-reflected2.php [username parameter] zap-plugin:40012 10.2.100.1"><hr>
 <h1>Cross Site Scripting</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>Source</strong>: zap</p>
@@ -825,7 +851,7 @@ For every web page that is generated, use and specify a character encoding such 
 Parameter: username
 Attack: &lt;script&gt;alert(1);&lt;/script&gt;
 </code></pre></div>
-<div id="cross-site-scripting-2" class="finding-block" data-severity="High" data-title="cross site scripting 10.2.100.1 /demo/xpathinjection2.php [username parameter]"><hr>
+<div id="cross-site-scripting-2" class="finding-block" data-severity="High" data-title="cross site scripting 10.2.100.1 /demo/xpathinjection2.php [username parameter] zap-plugin:40012 10.2.100.1"><hr>
 <h1>Cross Site Scripting</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>Source</strong>: zap</p>
@@ -874,7 +900,7 @@ For every web page that is generated, use and specify a character encoding such 
 Parameter: username
 Attack: '"&lt;script&gt;alert(1);&lt;/script&gt;
 </code></pre></div>
-<div id="cross-site-scripting-3" class="finding-block" data-severity="High" data-title="cross site scripting 10.2.100.1 /demo/xpathinjection2.php [password parameter]"><hr>
+<div id="cross-site-scripting-3" class="finding-block" data-severity="High" data-title="cross site scripting 10.2.100.1 /demo/xpathinjection2.php [password parameter] zap-plugin:40012 10.2.100.1"><hr>
 <h1>Cross Site Scripting</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>Source</strong>: zap</p>
@@ -923,7 +949,7 @@ For every web page that is generated, use and specify a character encoding such 
 Parameter: password
 Attack: '"&lt;script&gt;alert(1);&lt;/script&gt;
 </code></pre></div>
-<div id="jwt-token" class="finding-block" data-severity="Medium" data-title="jwt token"><hr>
+<div id="jwt-token" class="finding-block" data-severity="Medium" data-title="jwt token trivy-rule:jwt-token local (filesystem)"><hr>
 <h1>JWT token</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: trivy</p>
@@ -943,7 +969,7 @@ Attack: '"&lt;script&gt;alert(1);&lt;/script&gt;
 <p>Source: trivy; Hosts: local (filesystem)</p>
 <pre><code>Match: ocalStorage.setItem('token', '***********************************************************************************************************************************************************')
 </code></pre></div>
-<div id="jwt-token-1" class="finding-block" data-severity="Medium" data-title="jwt token"><hr>
+<div id="jwt-token-1" class="finding-block" data-severity="Medium" data-title="jwt token trivy-rule:jwt-token local (filesystem)"><hr>
 <h1>JWT token</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: trivy</p>
@@ -963,7 +989,7 @@ Attack: '"&lt;script&gt;alert(1);&lt;/script&gt;
 <p>Source: trivy; Hosts: local (filesystem)</p>
 <pre><code>Match: ocalStorage.setItem('token', '*******************************************************************************************************************************')
 </code></pre></div>
-<div id="asymmetric-private-key" class="finding-block" data-severity="High" data-title="asymmetric private key"><hr>
+<div id="asymmetric-private-key" class="finding-block" data-severity="High" data-title="asymmetric private key trivy-rule:private-key local (filesystem)"><hr>
 <h1>Asymmetric Private Key</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>Source</strong>: trivy</p>
@@ -983,7 +1009,7 @@ Attack: '"&lt;script&gt;alert(1);&lt;/script&gt;
 <p>Source: trivy; Hosts: local (filesystem)</p>
 <pre><code>Match: ----BEGIN RSA PRIVATE KEY-----****************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************-----END RSA PRIVATE
 </code></pre></div>
-<div id="intermittent-http-policy-bypass" class="finding-block" data-severity="High" data-title="intermittent http policy bypass"><hr>
+<div id="intermittent-http-policy-bypass" class="finding-block" data-severity="High" data-title="intermittent http policy bypass cve-2024-28248 cwe-693 local (filesystem)"><hr>
 <h1>Intermittent HTTP policy bypass</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>CVSS Score</strong>: 7.2 (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N)</p>
@@ -1018,7 +1044,7 @@ Attack: '"&lt;script&gt;alert(1);&lt;/script&gt;
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="cilium-has-insecure-ipsec-transport-encryption" class="finding-block" data-severity="High" data-title="cilium has insecure ipsec transport encryption"><hr>
+<div id="cilium-has-insecure-ipsec-transport-encryption" class="finding-block" data-severity="High" data-title="cilium has insecure ipsec transport encryption cve-2024-28860 cwe-326 local (filesystem)"><hr>
 <h1>Cilium has insecure IPsec transport encryption</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>CVSS Score</strong>: 8.0 (CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:N)</p>
@@ -1054,7 +1080,7 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="cilium-leaks-sensitive-information-in-cilium-bugtool" class="finding-block" data-severity="High" data-title="cilium leaks sensitive information in cilium-bugtool"><hr>
+<div id="cilium-leaks-sensitive-information-in-cilium-bugtool" class="finding-block" data-severity="High" data-title="cilium leaks sensitive information in cilium-bugtool cve-2024-37307 cwe-200 local (filesystem)"><hr>
 <h1>Cilium leaks sensitive information in cilium-bugtool</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>CVSS Score</strong>: 7.9 (CVSS:3.1/AV:L/AC:L/PR:H/UI:N/S:C/C:H/I:H/A:N)</p>
@@ -1092,7 +1118,7 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="unencrypted-ingress-health-traffic-when-using-wireguard-transparent-encryption" class="finding-block" data-severity="Medium" data-title="unencrypted ingress/health traffic when using wireguard transparent encryption"><hr>
+<div id="unencrypted-ingress-health-traffic-when-using-wireguard-transparent-encryption" class="finding-block" data-severity="Medium" data-title="unencrypted ingress/health traffic when using wireguard transparent encryption cve-2024-25630 cwe-311 local (filesystem)"><hr>
 <h1>Unencrypted ingress/health traffic when using Wireguard transparent encryption</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 6.1 (CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:C/C:H/I:N/A:N)</p>
@@ -1125,7 +1151,7 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="unencrypted-traffic-between-pods-when-using-wireguard-and-an-external-kvstore" class="finding-block" data-severity="Medium" data-title="unencrypted traffic between pods when using wireguard and an external kvstore"><hr>
+<div id="unencrypted-traffic-between-pods-when-using-wireguard-and-an-external-kvstore" class="finding-block" data-severity="Medium" data-title="unencrypted traffic between pods when using wireguard and an external kvstore cve-2024-25631 cwe-311 local (filesystem)"><hr>
 <h1>Unencrypted traffic between pods when using Wireguard and an external kvstore</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 6.1 (CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:C/C:H/I:N/A:N)</p>
@@ -1159,7 +1185,7 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="unencrypted-traffic-between-nodes-when-using-ipsec-and-l7-policies" class="finding-block" data-severity="Medium" data-title="unencrypted traffic between nodes when using ipsec and l7 policies"><hr>
+<div id="unencrypted-traffic-between-nodes-when-using-ipsec-and-l7-policies" class="finding-block" data-severity="Medium" data-title="unencrypted traffic between nodes when using ipsec and l7 policies cve-2024-28249 cwe-311 local (filesystem)"><hr>
 <h1>Unencrypted traffic between nodes when using IPsec and L7 policies</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 6.1 (CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:C/C:H/I:N/A:N)</p>
@@ -1193,7 +1219,7 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="unencrypted-traffic-between-nodes-when-using-wireguard-and-l7-policies" class="finding-block" data-severity="Medium" data-title="unencrypted traffic between nodes when using wireguard and l7 policies"><hr>
+<div id="unencrypted-traffic-between-nodes-when-using-wireguard-and-l7-policies" class="finding-block" data-severity="Medium" data-title="unencrypted traffic between nodes when using wireguard and l7 policies cve-2024-28250 cwe-311 local (filesystem)"><hr>
 <h1>Unencrypted traffic between nodes when using WireGuard and L7 policies</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 6.1 (CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:C/C:H/I:N/A:N)</p>
@@ -1227,7 +1253,7 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="policy-bypass-for-host-firewall-policy-due-to-race-condition-in-cilium-agent" class="finding-block" data-severity="Medium" data-title="policy bypass for host firewall policy due to race condition in cilium agent"><hr>
+<div id="policy-bypass-for-host-firewall-policy-due-to-race-condition-in-cilium-agent" class="finding-block" data-severity="Medium" data-title="policy bypass for host firewall policy due to race condition in cilium agent cve-2024-42488 cwe-362 local (filesystem)"><hr>
 <h1>Policy bypass for Host Firewall policy due to race condition in Cilium agent</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 6.8 (CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:N/A:N)</p>
@@ -1262,7 +1288,7 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="cilium-s-cidr-deny-policies-may-not-take-effect-when-a-more-narrow-cidr-allow-is-present" class="finding-block" data-severity="Medium" data-title="cilium&#x27;s cidr deny policies may not take effect when a more narrow cidr allow is present"><hr>
+<div id="cilium-s-cidr-deny-policies-may-not-take-effect-when-a-more-narrow-cidr-allow-is-present" class="finding-block" data-severity="Medium" data-title="cilium&#x27;s cidr deny policies may not take effect when a more narrow cidr allow is present cve-2024-47825 cwe-276 local (filesystem)"><hr>
 <h1>Cilium's CIDR deny policies may not take effect when a more narrow CIDR allow is present</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 4.0 (CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:N/A:N)</p>
@@ -1295,7 +1321,7 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="moby-authz-zero-length-regression" class="finding-block" data-severity="Critical" data-title="moby: authz zero length regression"><hr>
+<div id="moby-authz-zero-length-regression" class="finding-block" data-severity="Critical" data-title="moby: authz zero length regression cve-2024-41110 cwe-187 cwe-444 cwe-863 local (filesystem)"><hr>
 <h1>moby: Authz zero length regression</h1>
 <p><strong>Severity</strong>: Critical</p>
 <p><strong>CVSS Score</strong>: 10.0 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</p>
@@ -1343,7 +1369,7 @@ Installed: 1.14.5
 <pre><code>Package: github.com/docker/docker
 Installed: 25.0.5+incompatible
 </code></pre></div>
-<div id="jose-go-improper-handling-of-highly-compressed-data" class="finding-block" data-severity="Medium" data-title="jose-go: improper handling of highly compressed data"><hr>
+<div id="jose-go-improper-handling-of-highly-compressed-data" class="finding-block" data-severity="Medium" data-title="jose-go: improper handling of highly compressed data cve-2024-28180 cwe-409 local (filesystem)"><hr>
 <h1>jose-go: improper handling of highly compressed data</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L)</p>
@@ -1401,11 +1427,13 @@ Installed: 25.0.5+incompatible
 <h3>trivy</h3>
 <p><strong>Severity</strong>: Medium, <strong>CVSS Score</strong>: 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L)</p>
 <p>Package jose aims to provide an implementation of the Javascript Object Signing and Encryption set of standards. An attacker could send a JWE containing compressed data that used large amounts of memory and CPU when decompressed by Decrypt or DecryptMulti. Those functions now return an error if the decompressed data would exceed 250kB or 10x the compressed size (whichever is larger). This vulnerability has been patched in versions 4.0.1, 3.0.3 and 2.6.3.</p>
-<p><strong>Remediation</strong>: Update github.com/go-jose/go-jose/v3 from 3.0.1 to 3.0.3.</p>
+<p><strong>Remediation</strong>:</p>
+<p>Update github.com/go-jose/go-jose/v3 from 3.0.1 to 3.0.3.</p>
 <h3>trivy</h3>
 <p><strong>Severity</strong>: Medium, <strong>CVSS Score</strong>: 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L)</p>
 <p>Package jose aims to provide an implementation of the Javascript Object Signing and Encryption set of standards. An attacker could send a JWE containing compressed data that used large amounts of memory and CPU when decompressed by Decrypt or DecryptMulti. Those functions now return an error if the decompressed data would exceed 250kB or 10x the compressed size (whichever is larger). This vulnerability has been patched in versions 4.0.1, 3.0.3 and 2.6.3.</p>
-<p><strong>Remediation</strong>: Update gopkg.in/go-jose/go-jose.v2 from 2.6.1 to 2.6.3.</p>
+<p><strong>Remediation</strong>:</p>
+<p>Update gopkg.in/go-jose/go-jose.v2 from 2.6.1 to 2.6.3.</p>
 <h2>Merge explanation</h2>
 <ul>
 <li>Rule: same title (ignoring case and surrounding space), same identifiers without a tool prefix (CVE, GHSA, CWE, ...), same port, same (method, location) places and file ranges, and no different ids of the same tool</li>
@@ -1436,7 +1464,7 @@ Installed: 3.0.1
 <pre><code>Package: gopkg.in/go-jose/go-jose.v2
 Installed: 2.6.1
 </code></pre></div>
-<div id="go-retryablehttp-url-might-write-sensitive-information-to-log-file" class="finding-block" data-severity="Medium" data-title="go-retryablehttp: url might write sensitive information to log file"><hr>
+<div id="go-retryablehttp-url-might-write-sensitive-information-to-log-file" class="finding-block" data-severity="Medium" data-title="go-retryablehttp: url might write sensitive information to log file cve-2024-6104 cwe-532 local (filesystem)"><hr>
 <h1>go-retryablehttp: url might write sensitive information to log file</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 5.5 (CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N)</p>
@@ -1481,7 +1509,7 @@ Installed: 2.6.1
 <pre><code>Package: github.com/hashicorp/go-retryablehttp
 Installed: 0.7.5
 </code></pre></div>
-<div id="attacker-can-cause-kyverno-user-to-unintentionally-consume-insecure-image" class="finding-block" data-severity="High" data-title="attacker can cause kyverno user to unintentionally consume insecure image"><hr>
+<div id="attacker-can-cause-kyverno-user-to-unintentionally-consume-insecure-image" class="finding-block" data-severity="High" data-title="attacker can cause kyverno user to unintentionally consume insecure image cve-2023-47630 cwe-345 local (filesystem)"><hr>
 <h1>Attacker can cause Kyverno user to unintentionally consume insecure image</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>CVSS Score</strong>: 7.1 (CVSS:3.1/AV:N/AC:H/PR:L/UI:R/S:U/C:H/I:H/A:H)</p>
@@ -1513,7 +1541,7 @@ Installed: 0.7.5
 <pre><code>Package: github.com/kyverno/kyverno
 Installed: 1.9.2
 </code></pre></div>
-<div id="kyverno-s-policyexception-objects-can-be-created-in-any-namespace-by-default" class="finding-block" data-severity="High" data-title="kyverno&#x27;s policyexception objects can be created in any namespace by default"><hr>
+<div id="kyverno-s-policyexception-objects-can-be-created-in-any-namespace-by-default" class="finding-block" data-severity="High" data-title="kyverno&#x27;s policyexception objects can be created in any namespace by default cve-2024-48921 cwe-863 cwe-285 local (filesystem)"><hr>
 <h1>Kyverno's PolicyException objects can be created in any namespace by default</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>CVSS Score</strong>: 2.7 (CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:N/I:L/A:N)</p>
@@ -1544,7 +1572,7 @@ Installed: 1.9.2
 <pre><code>Package: github.com/kyverno/kyverno
 Installed: 1.9.2
 </code></pre></div>
-<div id="kyverno-seccomp-control-can-be-circumvented" class="finding-block" data-severity="Medium" data-title="kyverno seccomp control can be circumvented"><hr>
+<div id="kyverno-seccomp-control-can-be-circumvented" class="finding-block" data-severity="Medium" data-title="kyverno seccomp control can be circumvented cve-2023-33191 cwe-284 local (filesystem)"><hr>
 <h1>kyverno seccomp control can be circumvented</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 8.8 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H)</p>
@@ -1577,7 +1605,7 @@ Installed: 1.9.2
 <pre><code>Package: github.com/kyverno/kyverno
 Installed: 1.9.2
 </code></pre></div>
-<div id="kyverno-resource-with-a-deletiontimestamp-may-allow-policy-circumvention" class="finding-block" data-severity="Medium" data-title="kyverno resource with a deletiontimestamp may allow policy circumvention"><hr>
+<div id="kyverno-resource-with-a-deletiontimestamp-may-allow-policy-circumvention" class="finding-block" data-severity="Medium" data-title="kyverno resource with a deletiontimestamp may allow policy circumvention cve-2023-34091 cwe-285 local (filesystem)"><hr>
 <h1>Kyverno resource with a deletionTimestamp may allow policy circumvention</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N)</p>
@@ -1609,7 +1637,7 @@ Installed: 1.9.2
 <pre><code>Package: github.com/kyverno/kyverno
 Installed: 1.9.2
 </code></pre></div>
-<div id="kyverno-vulnerable-due-to-usage-of-insecure-cipher" class="finding-block" data-severity="Medium" data-title="kyverno vulnerable due to usage of insecure cipher"><hr>
+<div id="kyverno-vulnerable-due-to-usage-of-insecure-cipher" class="finding-block" data-severity="Medium" data-title="kyverno vulnerable due to usage of insecure cipher ghsa-hgv6-w7r3-w4qw local (filesystem)"><hr>
 <h1>Kyverno vulnerable due to usage of insecure cipher</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: trivy</p>
@@ -1684,7 +1712,7 @@ Nmap done: 1 IP address (1 host up) scanned in 12.72 seconds
 <pre><code>Package: github.com/kyverno/kyverno
 Installed: 1.9.2
 </code></pre></div>
-<div id="mholt-archiver-path-traversal-vulnerability" class="finding-block" data-severity="Medium" data-title="mholt/archiver: path traversal vulnerability"><hr>
+<div id="mholt-archiver-path-traversal-vulnerability" class="finding-block" data-severity="Medium" data-title="mholt/archiver: path traversal vulnerability cve-2024-0406 cwe-22 local (filesystem)"><hr>
 <h1>mholt/archiver: path traversal vulnerability</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 6.1 (CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:L/I:H/A:N)</p>
@@ -1716,7 +1744,7 @@ Installed: 1.9.2
 <pre><code>Package: github.com/mholt/archiver/v3
 Installed: 3.5.1
 </code></pre></div>
-<div id="opa-opa-smb-force-authentication" class="finding-block" data-severity="Medium" data-title="opa: opa smb force-authentication"><hr>
+<div id="opa-opa-smb-force-authentication" class="finding-block" data-severity="Medium" data-title="opa: opa smb force-authentication cve-2024-8260 cwe-294 local (filesystem)"><hr>
 <h1>opa: OPA SMB Force-Authentication</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 7.3 (CVSS:3.1/AV:L/AC:L/PR:L/UI:R/S:U/C:H/I:H/A:H)</p>
@@ -1752,7 +1780,7 @@ Installed: 3.5.1
 <pre><code>Package: github.com/open-policy-agent/opa
 Installed: 0.60.0
 </code></pre></div>
-<div id="cosign-malicious-attachments-can-cause-system-wide-denial-of-service" class="finding-block" data-severity="Medium" data-title="cosign: malicious attachments can cause system-wide denial of service"><hr>
+<div id="cosign-malicious-attachments-can-cause-system-wide-denial-of-service" class="finding-block" data-severity="Medium" data-title="cosign: malicious attachments can cause system-wide denial of service cve-2024-29902 cwe-770 local (filesystem)"><hr>
 <h1>cosign: Malicious attachments can cause system-wide denial of service</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 4.2 (CVSS:3.1/AV:N/AC:H/PR:H/UI:R/S:U/C:N/I:N/A:H)</p>
@@ -1789,7 +1817,7 @@ Installed: 0.60.0
 <pre><code>Package: github.com/sigstore/cosign/v2
 Installed: 2.2.2
 </code></pre></div>
-<div id="cosign-malicious-artifects-can-cause-machine-wide-denial-of-service" class="finding-block" data-severity="Medium" data-title="cosign: malicious artifects can cause machine-wide denial of service"><hr>
+<div id="cosign-malicious-artifects-can-cause-machine-wide-denial-of-service" class="finding-block" data-severity="Medium" data-title="cosign: malicious artifects can cause machine-wide denial of service cve-2024-29903 cwe-770 local (filesystem)"><hr>
 <h1>cosign: Malicious artifects can cause machine-wide denial of service</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 4.2 (CVSS:3.1/AV:N/AC:H/PR:H/UI:R/S:U/C:N/I:N/A:H)</p>
@@ -1826,7 +1854,7 @@ Installed: 2.2.2
 <pre><code>Package: github.com/sigstore/cosign/v2
 Installed: 2.2.2
 </code></pre></div>
-<div id="golang-net-http-x-net-http2-unlimited-number-of-continuation-frames-causes-dos" class="finding-block" data-severity="Medium" data-title="golang: net/http, x/net/http2: unlimited number of continuation frames causes dos"><hr>
+<div id="golang-net-http-x-net-http2-unlimited-number-of-continuation-frames-causes-dos" class="finding-block" data-severity="Medium" data-title="golang: net/http, x/net/http2: unlimited number of continuation frames causes dos cve-2023-45288 local (filesystem)"><hr>
 <h1>golang: net/http, x/net/http2: unlimited number of CONTINUATION frames causes DoS</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 7.5 (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H)</p>
@@ -1891,7 +1919,7 @@ Installed: 2.2.2
 <pre><code>Package: golang.org/x/net
 Installed: 0.22.0
 </code></pre></div>
-<div id="strict-transport-security-misconfiguration" class="finding-block" data-severity="Medium" data-title="strict transport security misconfiguration 127.0.0.1 /"><hr>
+<div id="strict-transport-security-misconfiguration" class="finding-block" data-severity="Medium" data-title="strict transport security misconfiguration 127.0.0.1 / burp-type:134217728 127.0.0.1"><hr>
 <h1>Strict Transport Security Misconfiguration</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: burp</p>
@@ -1930,7 +1958,7 @@ Installed: 0.22.0
 <p>Source: burp; Hosts: 127.0.0.1</p>
 <pre><code>Confidence: Certain
 </code></pre></div>
-<div id="ssl-certificate" class="finding-block" data-severity="Medium" data-title="ssl certificate 127.0.0.1 /"><hr>
+<div id="ssl-certificate" class="finding-block" data-severity="Medium" data-title="ssl certificate 127.0.0.1 / burp-type:16777472 cwe-295 cwe-326 cwe-327 127.0.0.1"><hr>
 <h1>SSL certificate</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: burp</p>
@@ -1988,7 +2016,7 @@ Installed: 0.22.0
 <p>Source: burp; Hosts: 127.0.0.1</p>
 <pre><code>Confidence: Certain
 </code></pre></div>
-<div id="external-service-interaction-dns" class="finding-block" data-severity="High" data-title="external service interaction (dns) 127.0.0.1 /"><hr>
+<div id="external-service-interaction-dns" class="finding-block" data-severity="High" data-title="external service interaction (dns) 127.0.0.1 / burp-type:3146240 cwe-918 cwe-406 127.0.0.1"><hr>
 <h1>External service interaction (DNS)</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>Source</strong>: burp</p>
@@ -2035,8 +2063,17 @@ These measures might include blocking network access from the application server
 <h3>burp-details</h3>
 <p>Source: burp; Hosts: 127.0.0.1</p>
 <pre><code>Confidence: Certain
+</code></pre>
+<h3>burp-details</h3>
+<p>Source: burp; Hosts: 127.0.0.1</p>
+<pre><code>collaboratorEvent:
+interactionType: DNS
+originIp: 127.0.0.1
+time: 2019-Jul-29 15:24:53 UTC
+lookupType: A
+lookupHost: xxxxxxxxxxxxxxxxxxxxxx.burpcollaborator.net
 </code></pre></div>
-<div id="ssl-scanner-offer-sslv3" class="finding-block" data-severity="High" data-title="[ssl scanner] offer sslv3 127.0.0.1 /"><hr>
+<div id="ssl-scanner-offer-sslv3" class="finding-block" data-severity="High" data-title="[ssl scanner] offer sslv3 127.0.0.1 / burp-type:134217728 127.0.0.1"><hr>
 <h1>[SSL Scanner] Offer SSLv3</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>Source</strong>: burp</p>
@@ -2063,7 +2100,7 @@ These measures might include blocking network access from the application server
 <p>Source: burp; Hosts: 127.0.0.1</p>
 <pre><code>Confidence: Certain
 </code></pre></div>
-<div id="ssl-scanner-poodle-sslv3" class="finding-block" data-severity="High" data-title="[ssl scanner] poodle (sslv3) 127.0.0.1 /"><hr>
+<div id="ssl-scanner-poodle-sslv3" class="finding-block" data-severity="High" data-title="[ssl scanner] poodle (sslv3) 127.0.0.1 / burp-type:134217728 127.0.0.1"><hr>
 <h1>[SSL Scanner] POODLE (SSLv3)</h1>
 <p><strong>Severity</strong>: High</p>
 <p><strong>Source</strong>: burp</p>
@@ -2093,7 +2130,7 @@ These measures might include blocking network access from the application server
 <p>Source: burp; Hosts: 127.0.0.1</p>
 <pre><code>Confidence: Tentative
 </code></pre></div>
-<div id="ssl-scanner-breach" class="finding-block" data-severity="Medium" data-title="[ssl scanner] breach 127.0.0.1 /"><hr>
+<div id="ssl-scanner-breach" class="finding-block" data-severity="Medium" data-title="[ssl scanner] breach 127.0.0.1 / burp-type:134217728 127.0.0.1"><hr>
 <h1>[SSL Scanner] BREACH</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>Source</strong>: burp</p>
@@ -2120,7 +2157,7 @@ These measures might include blocking network access from the application server
 <p>Source: burp; Hosts: 127.0.0.1</p>
 <pre><code>Confidence: Tentative
 </code></pre></div>
-<div id="microsoft-windows-remote-desktop-protocol-server-man-in-the-middle-weakness" class="finding-block" data-severity="Medium" data-title="microsoft windows remote desktop protocol server man-in-the-middle weakness"><hr>
+<div id="microsoft-windows-remote-desktop-protocol-server-man-in-the-middle-weakness" class="finding-block" data-severity="Medium" data-title="microsoft windows remote desktop protocol server man-in-the-middle weakness nessus-plugin:18405 cve-2005-1794 10.31.112.24 (qa3app04) 10.31.112.23 (qa3app03)"><hr>
 <h1>Microsoft Windows Remote Desktop Protocol Server Man-in-the-Middle Weakness</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 5.1 (CVSS2#AV:N/AC:H/Au:N/C:P/I:P/A:P)</p>
@@ -2148,15 +2185,21 @@ These measures might include blocking network access from the application server
 <p>It may be possible to get access to the remote host.</p>
 <p>The remote version of the Remote Desktop Protocol Server (Terminal Service) is vulnerable to a man-in-the-middle (MiTM) attack. The RDP client makes no effort to validate the identity of the server when setting up encryption. An attacker with the ability to intercept traffic from the RDP server can establish encryption with the client and server without being detected. A MiTM attack of this nature would allow the attacker to obtain any sensitive information transmitted, including authentication credentials.</p>
 <p>This flaw exists because the RDP server stores a hardcoded RSA private key in the mstlsapi.dll library. Any local user with access to this file (on any Windows system) can retrieve the key and use it for this attack.</p>
-<p><strong>Remediation</strong>: - Force the use of SSL as a transport layer for this service if supported, or/and
-- Select the 'Allow connections only from computers running Remote Desktop with Network Level Authentication' setting if it is available.</p>
+<p><strong>Remediation</strong>:</p>
+<ul>
+<li>Force the use of SSL as a transport layer for this service if supported, or/and</li>
+<li>Select the 'Allow connections only from computers running Remote Desktop with Network Level Authentication' setting if it is available.</li>
+</ul>
 <h3>nessus</h3>
 <p><strong>Severity</strong>: Medium, <strong>CVSS Score</strong>: 5.1 (CVSS2#AV:N/AC:H/Au:N/C:P/I:P/A:P)</p>
 <p>It may be possible to get access to the remote host.</p>
 <p>The remote version of the Remote Desktop Protocol Server (Terminal Service) is vulnerable to a man-in-the-middle (MiTM) attack. The RDP client makes no effort to validate the identity of the server when setting up encryption. An attacker with the ability to intercept traffic from the RDP server can establish encryption with the client and server without being detected. A MiTM attack of this nature would allow the attacker to obtain any sensitive information transmitted, including authentication credentials.</p>
 <p>This flaw exists because the RDP server stores a hardcoded RSA private key in the mstlsapi.dll library. Any local user with access to this file (on any Windows system) can retrieve the key and use it for this attack.</p>
-<p><strong>Remediation</strong>: - Force the use of SSL as a transport layer for this service if supported, or/and
-- Select the 'Allow connections only from computers running Remote Desktop with Network Level Authentication' setting if it is available.</p>
+<p><strong>Remediation</strong>:</p>
+<ul>
+<li>Force the use of SSL as a transport layer for this service if supported, or/and</li>
+<li>Select the 'Allow connections only from computers running Remote Desktop with Network Level Authentication' setting if it is available.</li>
+</ul>
 <h2>Merge explanation</h2>
 <ul>
 <li>Rule: same title (ignoring case and surrounding space), same identifiers without a tool prefix (CVE, GHSA, CWE, ...), same port, same (method, location) places and file ranges, and no different ids of the same tool</li>
@@ -2177,7 +2220,7 @@ These measures might include blocking network access from the application server
 <pre><code>Port: 3389/tcp
 Service: msrdp
 </code></pre></div>
-<div id="terminal-services-encryption-level-is-medium-or-low" class="finding-block" data-severity="Medium" data-title="terminal services encryption level is medium or low"><hr>
+<div id="terminal-services-encryption-level-is-medium-or-low" class="finding-block" data-severity="Medium" data-title="terminal services encryption level is medium or low nessus-plugin:57690 10.31.112.24 (qa3app04) 10.31.112.23 (qa3app03)"><hr>
 <h1>Terminal Services Encryption Level is Medium or Low</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 4.3 (CVSS2#AV:N/AC:M/Au:N/C:P/I:N/A:N)</p>
@@ -2204,7 +2247,8 @@ Service: msrdp
 <p>The remote host is using weak cryptography.</p>
 <p>The remote Terminal Services service is not configured to use strong cryptography. </p>
 <p>Using weak cryptography with this service may allow an attacker to eavesdrop on the communications more easily and obtain screenshots and/or keystrokes.</p>
-<p><strong>Remediation</strong>: Change RDP encryption level to one of :</p>
+<p><strong>Remediation</strong>:</p>
+<p>Change RDP encryption level to one of :</p>
 <ol>
 <li>
 <p>High</p>
@@ -2218,7 +2262,8 @@ Service: msrdp
 <p>The remote host is using weak cryptography.</p>
 <p>The remote Terminal Services service is not configured to use strong cryptography. </p>
 <p>Using weak cryptography with this service may allow an attacker to eavesdrop on the communications more easily and obtain screenshots and/or keystrokes.</p>
-<p><strong>Remediation</strong>: Change RDP encryption level to one of :</p>
+<p><strong>Remediation</strong>:</p>
+<p>Change RDP encryption level to one of :</p>
 <ol>
 <li>
 <p>High</p>
@@ -2254,7 +2299,7 @@ Service: msrdp
 
 2. Medium
 </code></pre></div>
-<div id="smb-signing-disabled" class="finding-block" data-severity="Medium" data-title="smb signing disabled"><hr>
+<div id="smb-signing-disabled" class="finding-block" data-severity="Medium" data-title="smb signing disabled nessus-plugin:57608 10.31.112.24 (qa3app04) 10.31.112.23 (qa3app03)"><hr>
 <h1>SMB Signing Disabled</h1>
 <p><strong>Severity</strong>: Medium</p>
 <p><strong>CVSS Score</strong>: 5.0 (CVSS2#AV:N/AC:L/Au:N/C:N/I:P/A:N)</p>
@@ -2275,11 +2320,13 @@ Service: msrdp
 <h3>nessus</h3>
 <p><strong>Severity</strong>: Medium, <strong>CVSS Score</strong>: 5.0 (CVSS2#AV:N/AC:L/Au:N/C:N/I:P/A:N)</p>
 <p>Signing is disabled on the remote SMB server.  This can allow man-in-the-middle attacks against the SMB server.</p>
-<p><strong>Remediation</strong>: Enforce message signing in the host's configuration.  On Windows, this is found in the Local Security Policy.  On Samba, the setting is called 'server signing'.  See the 'see also' links for further details.</p>
+<p><strong>Remediation</strong>:</p>
+<p>Enforce message signing in the host's configuration.  On Windows, this is found in the Local Security Policy.  On Samba, the setting is called 'server signing'.  See the 'see also' links for further details.</p>
 <h3>nessus</h3>
 <p><strong>Severity</strong>: Medium, <strong>CVSS Score</strong>: 5.0 (CVSS2#AV:N/AC:L/Au:N/C:N/I:P/A:N)</p>
 <p>Signing is disabled on the remote SMB server.  This can allow man-in-the-middle attacks against the SMB server.</p>
-<p><strong>Remediation</strong>: Enforce message signing in the host's configuration.  On Windows, this is found in the Local Security Policy.  On Samba, the setting is called 'server signing'.  See the 'see also' links for further details.</p>
+<p><strong>Remediation</strong>:</p>
+<p>Enforce message signing in the host's configuration.  On Windows, this is found in the Local Security Policy.  On Samba, the setting is called 'server signing'.  See the 'see also' links for further details.</p>
 <h2>Merge explanation</h2>
 <ul>
 <li>Rule: same title (ignoring case and surrounding space), same identifiers without a tool prefix (CVE, GHSA, CWE, ...), same port, same (method, location) places and file ranges, and no different ids of the same tool</li>

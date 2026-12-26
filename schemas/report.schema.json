@@ -31,7 +31,7 @@
             "differences": {
               "type": "array",
               "uniqueItems": true,
-              "items": {"enum": ["scanner_families", "host_filter", "min_severity", "config_fingerprint"]}
+              "items": {"enum": ["scanner_families", "sarif_tools", "host_filter", "min_severity", "config_fingerprint"]}
             },
             "baseline_scope": {
               "description": "The scope stored in the baseline, or null for a baseline without one.",
@@ -74,6 +74,7 @@
       "additionalProperties": false,
       "properties": {
         "scanner_families": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+        "sarif_tools": {"type": "array", "uniqueItems": true, "items": {"type": "string"}, "description": "Tools that wrote the SARIF inputs. Left out without SARIF. Added in 1.5.0."},
         "host_filter": {"$ref": "#/$defs/nullableString"},
         "min_severity": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/severity"}]},
         "config_fingerprint": {"type": "string"}
@@ -156,6 +157,7 @@
         "source_tool": {"type": "string"},
         "title": {"type": "string"},
         "severity": {"$ref": "#/$defs/severity"},
+        "severity_override": {"$ref": "#/$defs/severity", "description": "From a configuration override. Left out without one. Added in 1.5.0."},
         "cvss_score": {"$ref": "#/$defs/cvssScore"},
         "cvss_vector": {"$ref": "#/$defs/nullableString"},
         "description": {"type": "string"},

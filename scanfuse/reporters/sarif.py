@@ -57,19 +57,22 @@ def export_sarif(output_dir: Path, findings: list[Finding], errors: list[dict[st
         rules: dict[str, dict[str, object]] = {}
         results: list[dict[str, object]] = []
         used_rule_ids: set[str] = set()
+        counters: dict[str, int] = {}
+        slug_counters: dict[str, int] = {}
         # (uriBaseId of the input, its base URI) -> uriBaseId in the export.
         uri_bases: dict[tuple[str, str | None], str] = {}
         for finding in findings:
             if finding.identifiers:
                 base_rule_id = finding.identifiers[0]
                 rule_id = base_rule_id
-                suffix = 1
+                suffix = counters.get(base_rule_id, 1)
                 while rule_id in used_rule_ids:
                     rule_id = f"{base_rule_id}-{suffix}"
                     suffix += 1
+                counters[base_rule_id] = suffix
                 used_rule_ids.add(rule_id)
             else:
-                rule_id = unique_slug(finding.title, used_rule_ids)
+                rule_id = unique_slug(finding.title, used_rule_ids, slug_counters)
             rule_properties: dict[str, object] = {
                 "identifiers": finding.identifiers,
                 "references": finding.references,

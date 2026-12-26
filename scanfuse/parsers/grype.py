@@ -11,6 +11,7 @@ from scanfuse.parsers.base import (
     as_dict,
     clean_ids,
     cve_ids,
+    cwe_ids_from_text,
     extract_urls,
     package_name,
 )
@@ -127,6 +128,8 @@ class GrypeParser(BaseParser):
             related = match.get("relatedVulnerabilities")
             related_ids = [item.get("id") for item in related if isinstance(item, dict)] \
                 if isinstance(related, list) else []
+            raw_cwes = vulnerability.get("cwes")
+            cwes = cwe_ids_from_text(*(as_dict(item).get("cwe") for item in raw_cwes)) if isinstance(raw_cwes, list) else []
             locations = artifact.get("locations")
             paths = [str(place["path"]) for place in locations if isinstance(place, dict) and place.get("path")] \
                 if isinstance(locations, list) else []
@@ -139,7 +142,7 @@ class GrypeParser(BaseParser):
                 evidence=[Evidence(type="package", data="\n".join([
                     f"{package} {pkg_version or ''}".strip(), *(f"Path: {path}" for path in paths)]))],
                 source_tool="grype",
-                identifiers=clean_ids(vuln_id, cve_list, related_ids),
+                identifiers=clean_ids(vuln_id, cve_list, related_ids, cwes),
                 references=extract_urls(vulnerability.get("urls"), vulnerability.get("links")),
                 cvss_vector=cvss_vector,
                 cvss_score=cvss_score,

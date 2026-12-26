@@ -12,6 +12,8 @@ from scanfuse.parsers.base import (
     BaseParser,
     PartialImportError,
     clean_ids,
+    cve_ids,
+    cwe_ids_from_text,
     decode_scan_text,
     extract_urls,
 )
@@ -123,10 +125,12 @@ class NiktoParser(BaseParser):
         return Finding(title=title, severity=self._severity(item.get("severity")),
                        description=str(item.get("description") or item.get("msg") or title),
                        hosts=[Host(ip=host, hostname=hostname, port=port)], evidence=[Evidence(type="nikto", data=str(item))],
-                       source_tool="nikto", identifiers=clean_ids(item.get("id")),
+                       source_tool="nikto", identifiers=clean_ids(item.get("id"), cve_ids(item.get("references")),
+                                                            cwe_ids_from_text(item.get("references"))),
                        port=f"{port}/tcp" if port is not None else None,
-                       references=extract_urls(item.get("url"), item.get("uri"), item.get("namelink"),
-                                             item.get("references")), observations=observations)
+                       references=list(dict.fromkeys([
+                           *extract_urls(item.get("url"), item.get("uri"), item.get("namelink"), in_text=False),
+                           *extract_urls(item.get("references"))])), observations=observations)
 
     @staticmethod
     def _severity(value: object) -> str:
@@ -154,15 +158,16 @@ class NiktoParser(BaseParser):
         scan_details = root.findall(".//scandetails")
         if root.tag.rsplit("}", 1)[-1] == "scandetails":
             scan_details.insert(0, root)
+        root_host = root.findtext(".//host")
         for scandetails in scan_details:
-            target_ip = scandetails.attrib.get("targetip") or root.findtext(".//host") or "unknown"
+            target_ip = scandetails.attrib.get("targetip") or root_host or "unknown"
             target_host = scandetails.attrib.get("targethostname") or None
             target_port = scandetails.attrib.get("targetport")
             try:
                 port = int(target_port) if target_port is not None else None
             except (TypeError, ValueError):
                 port = None
-            for item in scandetails.findall(".//item"):
+            for item in scandetails.findall("item"):
                 if item not in completed_items:
                     continue
                 msg = item.findtext("description") or item.text or "Nikto finding"
@@ -183,7 +188,7 @@ class NiktoParser(BaseParser):
                     continue
                 findings.append(self._finding({
                     "id": item.attrib.get("id"), "msg": item.findtext("description") or item.text,
-                    "host": root.findtext(".//host") or root.attrib.get("host") or "unknown",
+                    "host": root_host or root.attrib.get("host") or "unknown",
                 }))
         if parse_error is not None:
             if findings:
@@ -203,7 +208,9 @@ class NiktoParser(BaseParser):
         trimmed = "\n".join(raw_lines[non_empty_start:])
         if not trimmed:
             return []
-        rows = list(csv.reader(io.StringIO(trimmed, newline=""), escapechar="\\"))
+        # Nikto escapes only quotes, not the backslash in `/..\\winnt`.
+        escaped = re.sub(r'\\(?!"(?!,"|\r?$))', r"\\\\", trimmed, flags=re.MULTILINE)
+        rows = list(csv.reader(io.StringIO(escaped, newline=""), escapechar="\\"))
         if not rows:
             return []
         findings: list[Finding] = []
@@ -243,7 +250,8 @@ class NiktoParser(BaseParser):
             for line_no, record in enumerate(reader, start=2 if has_header else 1):
                 if not any(val for val in record.values()):
                     continue
-                if None in record or (has_header and any(v is None for k, v in record.items() if k is not None)):
+                # A row without a header may leave out the description, but not the message.
+                if None in record or any(v is None for k, v in record.items() if has_header or k != "description"):
                     parse_errors.append(f"Invalid Nikto CSV row {line_no}")
                     continue
                 findings.append(self._finding(dict(record)))

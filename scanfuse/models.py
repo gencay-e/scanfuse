@@ -160,6 +160,10 @@ class SourceRecord(BaseModel):
     source_tool: str
     title: str
     severity: str = Field(..., pattern="^(Critical|High|Medium|Low|Info)$")
+    severity_override: str | None = Field(
+        default=None, pattern="^(Critical|High|Medium|Low|Info)$", exclude_if=lambda value: value is None,
+        description="Severity from a configuration override. Left out without one.",
+    )
     cvss_score: float | None = Field(default=None, ge=0.0, le=10.0)
     cvss_vector: str | None = None
     description: str
@@ -264,6 +268,8 @@ class Finding(BaseModel):
     # Set by the Trivy and Grype parsers for a vulnerable package, for --merge-packages. Not exported.
     _package: str | None = PrivateAttr(default=None)
     _reported_title: str | None = PrivateAttr(default=None)
+    # Set when a configuration override changed the severity.
+    _reported_severity: str | None = PrivateAttr(default=None)
 
     def merge_lines(self) -> list[str]:
         """The merge explanation as short lines for the detail reports. Empty if not merged."""
@@ -302,8 +308,10 @@ class Finding(BaseModel):
         labels: dict[str, str] = {}
         for host in self.hosts:
             key = host_key(host)
-            if key and key.lower() not in labels:
-                labels[key.lower()] = host_label(host)
+            if key:
+                # Several names on one IP: the IP alone does not say which one it was.
+                label = host_label(host)
+                labels[key.lower()] = key if labels.get(key.lower(), label) != label else label
         return list(dict.fromkeys(labels.get(key.strip().lower(), key) for key in keys))
 
     def evidence_origin(self, evidence: Evidence) -> str:

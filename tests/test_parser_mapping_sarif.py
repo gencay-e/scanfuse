@@ -138,9 +138,8 @@ def test_message_id_from_the_extension_and_from_the_driver(tmp_path):
 
 
 def test_message_with_placeholders_but_no_arguments_keeps_the_text(tmp_path):
-    text, findings = _partial(tmp_path, [_run([{"ruleId": "R1", "message": {"text": "Value {0}"}}])])
-    assert text == "SARIF message placeholders require an arguments array"
-    assert findings[0].description == "Value {0}"
+    finding, = _parse(tmp_path, [_run([{"ruleId": "R1", "message": {"text": "Value {0}"}}])])
+    assert finding.description == "Value {0}"
 
 
 def test_rule_found_by_index(tmp_path):

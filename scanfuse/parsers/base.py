@@ -1,5 +1,6 @@
 import codecs
 import re
+import unicodedata
 from abc import ABC, abstractmethod
 from html.parser import HTMLParser
 from typing import Any
@@ -128,13 +129,28 @@ def html_to_text(value: object) -> str:
     parser.feed(text)
     parser.close()
     result = "".join(parser.parts).replace("\xa0", " ")
-    result = re.sub(r"[ \t]+\n", "\n", result)
+    result = "\n".join(line.rstrip(" \t") for line in result.split("\n"))
     result = re.sub(r"\n{3,}", "\n\n", result)
     return result.strip()
 
 
-def extract_urls(*values: object) -> list[str]:
-    """http(s) URLs found in strings, HTML or lists of them, without duplicates."""
+def _trim_url(url: str) -> str:
+    """Without what follows an address in a sentence or in Markdown: `(https://a.test/x).` and
+    `[https://a.test/x](https://a.test/x)`. Brackets that belong together stay."""
+    opened: list[str] = []
+    for position, char in enumerate(url):
+        if char in "([{":
+            opened.append(char)
+        elif char in ")]}":
+            if not opened or opened.pop() + char not in ("()", "[]", "{}"):
+                url = url[:position]
+                break
+    return url.rstrip(".,;:|*")
+
+
+def extract_urls(*values: object, in_text: bool = True) -> list[str]:
+    """http(s) URLs found in strings, HTML or lists of them, without duplicates. With `in_text`,
+    what belongs to the text around an address is cut off."""
     found: list[str] = []
     items: list[object] = []
     for value in values:
@@ -142,7 +158,7 @@ def extract_urls(*values: object) -> list[str]:
     for item in items:
         text = str(item or "")
         for match in _URL.findall(text):
-            url = match.rstrip(".,;:)]}")
+            url = _trim_url(match) if in_text else match
             if url and url not in found:
                 found.append(url)
     return found
@@ -194,10 +210,22 @@ def cwe_id(value: object) -> str | None:
     return f"CWE-{text}" if text.isdigit() and int(text) > 0 else None
 
 
+def clean_text(value: object) -> str:
+    """One line of text from a scan file or file name for messages: without terminal control
+    characters and without invalid Unicode (lone surrogates), which cannot be written."""
+    text = str(value).encode("utf-8", "replace").decode("utf-8")
+    return "".join(c if c in "\n\t" or unicodedata.category(c) != "Cc" else "?" for c in text)
+
+
 class BaseParser(ABC):
     """
     Abstract base class for all scanfuse parsers.
     """
+
+    # Hints for the user that are no import error.
+    notes: tuple[str, ...] = ()
+    # Names of the tools that wrote a SARIF file.
+    tools: tuple[str, ...] = ()
 
     @abstractmethod
     def parse(self, file_path: str) -> list[Finding]:

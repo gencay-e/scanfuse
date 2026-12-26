@@ -14,7 +14,7 @@ Insecure 3DES ciphers are used which may lead to exploitation of the [Sweet32 vu
 
 The ciphers in affected versions can be read using the following command which uses `nmap`:
 
-```sh
+```
 $ kubectl exec -it mypod -n kyverno sh 
 kubectl exec [POD] [COMMAND] is DEPRECATED and will be removed in a future version. Use kubectl exec [POD] -- [COMMAND] instead.
 **nmap -sV --script ssl-enum-ciphers -p 443 kyverno-cleanup-controller** or  

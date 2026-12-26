@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,15 @@ class TestsslParser(BaseParser):
             raise ValueError("Not a valid testssl.sh JSON report")
 
         parse_errors: list[str] = []
+        unfinished: list[str] = []
         items = _flatten_pretty(items, parse_errors)
+        # The pretty format has the end of the scan at the top.
+        unclear_end = False
+        if isinstance(data, dict) and _is_interrupted(data.get("scanTime")):
+            if re.search(r"\s(--file|-iL)\b", str(data.get("Invocation"))):
+                unclear_end = True
+            else:
+                parse_errors.append(_INTERRUPTED)
 
         findings: list[Finding] = []
         severity_map = {
@@ -56,8 +65,19 @@ class TestsslParser(BaseParser):
                 parse_errors.append("testssl.sh entry must contain an id or finding")
                 continue
             sev_raw = str(item.get("severity") or item.get("severityLevel") or item.get("findingSeverity") or "OK").upper()
-            # OK/INFO/DEBUG are not findings. WARN marks a non-fatal OpenSSL check notice
-            # (e.g. engine_problem) and is skipped; FATAL marks scan failure.
+            # OK/INFO/DEBUG are not findings. WARN marks a check without a result, or a notice
+            # about the local OpenSSL or the command line. FATAL marks scan failure.
+            if item.get("id") == "scanTime" and _is_interrupted(item.get("finding")):
+                if item.get("ip") == "/":
+                    unclear_end = True
+                else:
+                    parse_errors.append(_INTERRUPTED)
+                continue
+            if (
+                sev_raw in {"WARN", "WARNING"}
+                and str(item.get("id")) not in {"engine_problem", "cmdline_ip-target", "QUIC"}
+            ):
+                unfinished.append(str(item.get("id") or item.get("finding")))
             if sev_raw in {"OK", "INFO", "DEBUG", "NONE", "WARN", "WARNING"}:
                 continue
             if sev_raw == "FATAL":
@@ -105,12 +125,29 @@ class TestsslParser(BaseParser):
                     str(port) if port is not None else None
                 ),
             ))
+        notes = []
+        if unfinished:
+            names = ", ".join(unfinished[:5]) + (" ..." if len(unfinished) > 5 else "")
+            notes.append(f"{Path(file_path).name}: testssl.sh has no clear result for {len(unfinished)} check(s): {names}. "
+                          "With --baseline, their earlier findings count as resolved.")
+        if unclear_end:
+            # testssl.sh 3.2 writes this at the end of every scan with --file, also of a complete one.
+            notes.append(f"{Path(file_path).name}: testssl.sh ends every --file scan with 'Scan interrupted'. "
+                         "Check that all targets are in the file.")
+        self.notes = tuple(notes)
         if parse_errors:
-            message = "; ".join(parse_errors)
+            message = "; ".join(dict.fromkeys(parse_errors))
             if findings:
                 raise PartialImportError(message, findings)
             raise ValueError(message)
         return findings
+
+
+_INTERRUPTED = "testssl.sh was interrupted; the checks after that are missing"
+
+
+def _is_interrupted(value: object) -> bool:
+    return isinstance(value, str) and "interrupted" in value.lower()
 
 
 def _flatten_pretty(items: list[Any], parse_errors: list[str]) -> list[Any]:
@@ -125,7 +162,8 @@ def _flatten_pretty(items: list[Any], parse_errors: list[str]) -> list[Any]:
         ):
             flat.append(entry)
             continue
-        target = entry.get("targetHost") or ""
+        # With `--mx`, `targetHost` is the domain and `hostname` the mail server.
+        target = entry.get("hostname") or entry.get("targetHost") or ""
         ip = entry.get("ip") or ""
         combined = f"{target}/{ip}" if target and ip and target != ip else (ip or target)
         for key, value in entry.items():

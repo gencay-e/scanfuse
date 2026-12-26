@@ -1,5 +1,76 @@
 # Changelog
 
+## 1.5.0 (2026-12-26)
+
+An audit found cases where a report left out or misplaced findings without a message. If you use `overrides` or `exclusions` with `host`, `source_tool` or `location`, or compare ZAP scans with `--baseline`, create those reports again.
+
+### Upgrade notes
+
+* `overrides` and `exclusions` now apply to each finding before merging. A finding that covers several places or tools by itself, such as a ZAP alert with many URLs, is matched only if the rule fits all of them. A baseline from an older version lacks the findings that a rule hid by mistake; the first retest lists them as new.
+* Nuclei files with the old key names, and Nuclei and Trivy results in SARIF, now have a host and location. With a baseline from an older version, these findings are `new` and `resolved` once.
+* `report.json` has the new optional fields `scope.sarif_tools` (when SARIF files were read) and `severity_override` in `sources`.
+
+### Fixed
+
+* **Configuration:** A rule for one host excluded or changed a merged finding for every host. The same happened with rules for one tool. scanfuse now also prints how many findings the configuration excluded.
+* **Retest:** An alert whose list of URLs changed, or that got a further CWE, was `resolved` and `new` at the same time. It is now `unchanged` as long as title and port are equal, at least one host and place are the same, and CVE and tool ids do not contradict each other.
+* **Retest with SARIF:** Files of different tools counted as the same scanner. If a tool of the baseline is missing, its findings are no longer resolved.
+* **Nessus compliance:** Checks that passed are no longer imported, scanfuse prints their number. A host that passed was listed as affected if the same check failed on another host, and a retest never showed the check as resolved. With a baseline from 1.4.0, checks that always passed appear once as resolved, and a check that newly fails can appear as unchanged.
+* **Retest of SARIF files:** The same code scanned in another folder, a rebuilt image (Grype) or an updated package that is still vulnerable (Snyk) made every open finding `resolved` and `new`. They stay `unchanged` now. If code only moved to another line, scanfuse warns that the finding can still be open.
+* **Retest with exclusions:** A fixed finding was missing in the report without a message if an excluded finding had the same title on the same IP, for example another site or another tool.
+* **Retest, same finding with other details:** Findings stay `unchanged` if Burp exported them without requests, if Trivy writes `DS-0002` instead of `DS002`, and if Nikto writes other references in its CSV file.
+* **Retest, another file:** Trivy JSON findings without a line (checks) and in lock files are no longer `unchanged` if the file of the baseline is fixed and another file has the same problem.
+* **Retest, tool did not scan again:** If a tool reports nothing more about a host, although other tools still do, scanfuse names both. The findings of the tool were `resolved` without a word, for example if Nessus could not reach the host.
+* **Retest hint:** scanfuse now also names resolved findings that have a new one with the same rule or title on the same host, on the same lines, or in another place of the same file. A scanner that changes a title or sends another random value in an address, a new image tag with a new CWE, or a renamed file led to `resolved` and `new` without a word.
+* **Retest with a baseline from 1.3 or 1.4:** If the retest has a SARIF tool that the baseline does not name, its findings are no longer called `new`; scanfuse says that the scopes differ.
+* **Retest after a scanner update:** A finding was `resolved` and `new` if the scanner now gives another CWE or WASC id (74 Nuclei templates since version 10.1.0) or if Nmap names the same service with another CPE. Also if one file had more than 50 findings with the same title and their CWE changed.
+* **Retest with exclusions:** If only an excluded part of a finding was left, such as one URL of a ZAP alert, the finding was listed as resolved.
+* **Windows:** `--host "10.0.0.*"` was replaced by the names of matching files or folders in the current directory, so hosts could be missing from the report.
+* **Dependencies:** with old typer versions scanfuse did not start or ignored switches such as `--replace`, the PDF export crashed with fpdf2 2.7.0 to 2.7.4, and pydantic below 2.12 wrote a `report.json` that does not match the schema. The minimum versions are now typer 0.15.4, fpdf2 2.8.2 and pydantic 2.12.
+* **Retest of several sites:** A ZAP alert that was only partly fixed on one site could be listed as resolved if another site had the rest of it, or if more than 50 sites had the same alert.
+* **Virtual hosts:** With several host names on one IP, evidence was shown under the first name. It now names the right one.
+* **Nessus:** Exports of Tenable Web App Scanning have the host name instead of the address of the site, so `--host` finds them, and keep CVSS, CWE and all references. A path such as `/app1` is the location.
+* **Nmap:** A host that Nmap gave up on (`--host-timeout`) makes the report incomplete.
+* **Retest hints:** scanfuse names hosts of the baseline without any finding in the retest. Often such a host was offline; Nmap does not even list it. This also works if several hosts share one name. It prints how many resolved findings come from a tool that also reports something new on the same host, because newer scanner versions rename checks. It also counts baseline findings that are now below `--min-severity`.
+* **ZAP:** Quoted page comments and scripts in "other info" were cut out of the evidence.
+* **Nuclei:** A template that connects to its own port, such as Ghostcat on 8009, was reported on the port of the target, and a page after a redirect to https on port 80. The next comparison with an older report shows such a finding as resolved and new once.
+* **Nuclei:** A result with an IP but without `host` lost the host name, so `--host` did not find it and several sites on one IP became one. The report now also shows the address if a redirect led to another host.
+* **CVE ids** that Nuclei gives only in the template id, and Nikto only in `references` (JSON and XML), are read. Rules with `cve` did not apply to them.
+* **Nuclei:** Files with the old names `templateID` and `matched` lost template, URL and evidence.
+* **Scans that ended early:** An interrupted testssl.sh scan (single target), a ZAP scan that stopped by itself, and SARIF files in which the tool reports errors (Bandit, CodeQL and others) counted as complete, so a retest marked findings as resolved. They now make the report incomplete. Warnings, for example a testssl.sh check without a result or a Semgrep timeout, give a note.
+* **ZAP and Burp:** Alerts that the tester marked as a false positive are Info and say so. ZAP ones kept their full severity.
+* **SARIF:** Nuclei results keep the target and Trivy results the image name. CWE ids from `relationships` (gosec, ZAP), variants such as `RULE/1` and the kind `informational` are read. `{0}` in quoted code no longer makes the file incomplete.
+* **Grype:** CWE ids are read.
+* **Filters in the report:** Markdown, HTML and PDF say which filters were used (`--host`, `--min-severity`) and how many findings the configuration left out. A report with `--min-severity High` looked as if there were no lower findings.
+* **HTML report:** The search finds host names and IPs. Long evidence lines wrap on paper instead of being cut off. The filter is applied again after going back in the browser.
+* **PDF report:** Characters that the font does not have, such as Chinese, appear as `?`. They vanished.
+* **Pipes:** An input such as `/dev/stdin` or `<(command)` gave an empty report that was marked complete.
+* **Invalid Unicode** in an error message or file name stopped the run without a report.
+* **Ctrl-C** while `--replace` moves the files no longer leaves a mix of old and new pages; the step is finished first.
+* Messages no longer show parts of an IPv6 address such as `:a:` as an emoji.
+* **References:** An address with brackets keeps its last `)`, and one from a Markdown link no longer has the rest of the link at its end.
+* **testssl.sh** with `--mx` and `--jsonfile-pretty`: findings have the name of the mail server instead of the domain.
+* **HTML:** a numbered list in the text of a scanner that starts at 3 no longer starts at 1.
+* **PDF:** If merged results have another description or remediation, for example another package, the PDF shows it like the other formats.
+* **Nikto** CSV: backslashes in an address are kept. A Nikto text report read with `-f nikto` gives an error instead of one invented finding.
+* **Nikto** (JSON and XML): CWE ids are read. **Nmap:** The evidence names `extrainfo` and an SSL tunnel.
+* Rules with `host` also match an IPv6 address that the scanner writes in brackets (testssl.sh).
+* The standalone programs no longer contain tools for development, and their license file has the text of the GPL that the LGPL refers to.
+* HTML report: inline code such as `` `<script>` `` no longer shows `&lt;script&gt;`.
+* A Postman or OpenAPI file is no longer taken for a Nuclei scan with one finding.
+* **Speed:** Some small, unusual files took minutes or crashed the HTML report. Large reports with many equal titles are faster, too.
+* CSV and SARIF reports do not contain resolved findings; scanfuse now says so.
+* scanfuse names the files that Semgrep read only in part. With `--baseline`, a finding in the skipped lines counts as resolved.
+* The error for a JSON file that is cut off no longer sounds as if it had to be a Nuclei file.
+
+### Security
+
+* Crafted code fences in a description could put raw HTML into the Markdown pages. `report.html` was not affected. Viewers that sanitize HTML, such as GitHub, were not affected either.
+* A description can no longer fake a section of the report with a heading inside a list or below a single `-`, and a title no longer turns into a table.
+* Images in descriptions become links, so that opening a Markdown page loads nothing from the internet. Links such as `javascript:` become plain text.
+* CSV cells no longer start a formula when the file is opened with another separator.
+* Control characters from scan files no longer reach the terminal.
+
 ## 1.4.0 (2026-12-23)
 
 One new option and many import fixes. Reports from the affected scans were incomplete or wrong; create them again.

@@ -41,7 +41,9 @@ The remote version of the Remote Desktop Protocol Server (Terminal Service) is v
 This flaw exists because the RDP server stores a hardcoded RSA private key in the mstlsapi.dll library. Any local user with access to this file (on any Windows system) can retrieve the key and use it for this attack.
 
 
-**Remediation**: - Force the use of SSL as a transport layer for this service if supported, or/and
+**Remediation**:
+
+- Force the use of SSL as a transport layer for this service if supported, or/and
 - Select the 'Allow connections only from computers running Remote Desktop with Network Level Authentication' setting if it is available.
 
 
@@ -56,7 +58,9 @@ The remote version of the Remote Desktop Protocol Server (Terminal Service) is v
 This flaw exists because the RDP server stores a hardcoded RSA private key in the mstlsapi.dll library. Any local user with access to this file (on any Windows system) can retrieve the key and use it for this attack.
 
 
-**Remediation**: - Force the use of SSL as a transport layer for this service if supported, or/and
+**Remediation**:
+
+- Force the use of SSL as a transport layer for this service if supported, or/and
 - Select the 'Allow connections only from computers running Remote Desktop with Network Level Authentication' setting if it is available.
 
 
