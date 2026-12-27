@@ -1,8 +1,14 @@
+<div align="center">
+
+<img alt="scanfuse logo: three strands join into one arrow" src="https://raw.githubusercontent.com/gencay-e/scanfuse/main/docs/images/scanfuse-logo.svg" width="140">
+
 # scanfuse
 
 [![PyPI](https://img.shields.io/pypi/v/scanfuse.svg)](https://pypi.org/project/scanfuse/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/gencay-e/scanfuse/blob/main/LICENSE)
 [![CI](https://github.com/gencay-e/scanfuse/actions/workflows/ci.yml/badge.svg)](https://github.com/gencay-e/scanfuse/actions/workflows/ci.yml)
+
+</div>
 
 **Turn a folder of scanner output into one report.** `scanfuse` reads Nmap, Nuclei, OWASP ZAP, Burp Suite, Nessus, Trivy, SARIF, Semgrep, Grype, Nikto, and testssl.sh files, merges matching findings, and writes Markdown, standalone HTML, JSON, CSV, SARIF, or PDF. It runs locally and makes no network requests.
 

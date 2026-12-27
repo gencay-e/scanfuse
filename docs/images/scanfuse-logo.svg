@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>scanfuse</title>
+  <rect width="512" height="512" rx="96" fill="#0d1117"/>
+  <path fill="none" stroke="#4493f8" stroke-width="37" d="M84 122h20C183.0 122 183.0 220 262 220H292"/><path fill="none" stroke="#1f5fbf" stroke-width="37" d="M84 390h20C183.0 390 183.0 292 262 292H292"/><path fill="none" stroke="#79b8ff" stroke-width="37" d="M84 256h20C183.0 256 183.0 256 262 256H292"/><circle cx="84" cy="122" r="18.5" fill="#4493f8"/><circle cx="84" cy="390" r="18.5" fill="#1f5fbf"/><circle cx="84" cy="256" r="18.5" fill="#79b8ff"/><path fill="#f0f6fc" d="M290 201.500h38v109h-38z"/><path fill="#f0f6fc" stroke="#f0f6fc" stroke-width="20" stroke-linejoin="round" d="M334 156l106 100-106 100z"/>
+</svg>
