@@ -24,9 +24,9 @@ scanfuse nmap.xml nuclei.json zap.xml -o report   # then open report/report.html
 
 ## What you get
 
-<img alt="Three pages of a PDF report: a cover with client, period, scope and summary, a management summary with the number of findings per severity, and two findings with evidence" src="https://raw.githubusercontent.com/gencay-e/scanfuse/main/docs/images/report-pdf.png" width="900">
+<img alt="Two excerpts from a PDF report: the management summary with the number of findings per severity and an accepted risk, and a finding with remediation, CVSS and evidence" src="https://raw.githubusercontent.com/gencay-e/scanfuse/main/docs/images/report-pdf.png" width="900">
 
-<p align="center"><em>PDF report (<code>--format-out pdf</code>): cover, summary, findings</em></p>
+<p align="center"><em>PDF report (<code>--format-out pdf</code>): summary and a finding</em></p>
 
 * **One entry per problem:** Findings with the same title, identifiers, port, and location merge. Every host and the evidence of every tool stay in the report. [How merging works](https://github.com/gencay-e/scanfuse/blob/main/docs/reference.md#deduplication-and-filter-order)
 * **Your own findings:** Write what no scanner found into a YAML file and pass it like a scan. [Format](https://github.com/gencay-e/scanfuse/blob/main/docs/reference.md#your-own-findings)
