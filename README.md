@@ -38,7 +38,7 @@ scanfuse nmap.xml nuclei.json zap.xml -o report   # then open report/report.html
 
 <img alt="Findings overview in the HTML report: a list of findings with severity, title, location, source tool and number of hosts" src="https://raw.githubusercontent.com/gencay-e/scanfuse/main/docs/images/report-summary.png" width="900">
 
-The images show public sample scans with a made-up client and one made-up finding. A complete report to click through is in [examples/](https://github.com/gencay-e/scanfuse/tree/main/examples).
+The images show public sample scans with a made-up client and one made-up finding. A complete sample report is in [examples/](https://github.com/gencay-e/scanfuse/tree/main/examples): read [index.md](https://github.com/gencay-e/scanfuse/blob/main/examples/sample-report/index.md) on GitHub, or save [report.html](https://github.com/gencay-e/scanfuse/raw/main/examples/sample-report/report.html) and open it in a browser.
 
 ## Install
 
@@ -106,11 +106,11 @@ triage:
 * [Changelog](https://github.com/gencay-e/scanfuse/blob/main/CHANGELOG.md)
 * [Security policy](https://github.com/gencay-e/scanfuse/blob/main/SECURITY.md) and [security model](https://github.com/gencay-e/scanfuse/blob/main/docs/security-model.md)
 
-## Limits and security posture
+## Limits and security
 
-* **Untrusted inputs:** XML parsers use `defusedxml` (blocking external entities and entity expansion without resolving external DTDs). Scalar report fields are Markdown-escaped, HTML fragments pass through `nh3`, and evidence sits in dynamic backtick fences. Scanner `http`/`https` links inside descriptions and references remain clickable.
-* **PDF scale:** Rendering large PDFs is CPU-bound in `fpdf2`; use Markdown, JSON, or CSV for scans with thousands of findings.
-* **CI scope:** The test suite runs on Python 3.12, 3.13, and 3.14 on Linux, Windows, and macOS (including Chromium browser checks for `report.html`). Release builds compile and test standalone executables on Ubuntu 22.04 (`x86_64`), Windows (`x86_64`), and macOS (`arm64`). Excel Power Query tests run when Windows Excel is present.
+* scanfuse treats scanner files as untrusted. Text from a scan cannot run code in the report or load anything from the internet, but its links stay clickable.
+* For scans with thousands of findings, use HTML, JSON, or CSV. Large PDF files take long.
+* Every release is tested on Linux, Windows, and macOS with Python 3.12 to 3.14. The standalone programs are not code-signed; check them against `SHA256SUMS`.
 
 ## Contributing and License
 
