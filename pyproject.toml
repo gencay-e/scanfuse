@@ -119,6 +119,7 @@ pytest_add_cli_args_test_selection = [
     "--ignore=tests/test_browser_runtime.py",
     "--ignore=tests/test_spreadsheet_runtime.py",
     "--ignore=tests/test_packaged_cli.py",
+    "--deselect=tests/test_i18n.py::test_german_html_keeps_strict_csp_and_filters_in_browser",
     "--deselect=tests/test_data_integrity.py::test_large_exact_group_preserves_unique_hosts_and_evidence",
     "--deselect=tests/test_data_integrity.py::test_large_nmap_xml_preserves_every_host_and_port",
     "--deselect=tests/test_large_input.py::test_large_input_keeps_every_host_and_evidence",

@@ -19,6 +19,9 @@ jobs:
     env:
       # Fewer Hypothesis examples per metamorphic test: each mutant reruns them.
       SCANFUSE_METAMORPHIC_EXAMPLES: "3"
+      # A mutant that loops forever must not use up the memory of the runner. The cap starts with the
+      # tests, because generating the mutants needs more.
+      SCANFUSE_TEST_MAX_BYTES: "3000000000"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -37,10 +40,7 @@ jobs:
 
       - name: Run mutmut
         # Scope and test selection: [tool.mutmut] in pyproject.toml.
-        run: |
-          # KiB per process: a mutant that loops forever must not use up the memory of the runner.
-          ulimit -v 3000000
-          uv run --locked --with mutmut==3.10.0 mutmut run --max-children "$(nproc)"
+        run: uv run --locked --with mutmut==3.10.0 mutmut run --max-children "$(nproc)"
 
       - name: Collect results
         if: always()
