@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+from importlib.util import find_spec
 from pathlib import Path
 
 project_dir = Path(SPEC).resolve().parent
@@ -7,7 +8,11 @@ a = Analysis(
     [str(project_dir / 'scanfuse' / 'cli.py')],
     pathex=[str(project_dir)],
     binaries=[],
-    datas=[(str(project_dir / 'scanfuse' / 'templates'), 'scanfuse/templates')],
+    datas=[
+        (str(project_dir / 'scanfuse' / 'templates'), 'scanfuse/templates'),
+        # python-docx opens `docx/parts/../templates/...`. Linux and macOS need `docx/parts` as a folder for that.
+        (str(Path(find_spec('docx').origin).parent / 'parts' / '__init__.py'), 'docx/parts'),
+    ],
     hiddenimports=['yaml', 'markdown.extensions.tables', 'markdown.extensions.fenced_code'],
     hookspath=[],
     hooksconfig={},

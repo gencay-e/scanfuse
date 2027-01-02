@@ -20,7 +20,7 @@ This server offers HTTP compression which can lead to chosen plaintext attack si
 Disable HTTP compression on the server or ignored if there is no secret in the page.
 
 ## Hosts
-- 127.0.0.1 (127.0.0.1)
+- 127.0.0.1
 
 
 ## Evidence

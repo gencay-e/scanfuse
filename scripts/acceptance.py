@@ -21,7 +21,7 @@ Scenarios:
                  compared with its golden file
 
 Every expected value is a literal: read from the raw input that the scenario writes, from the
-rules in the CHANGELOG and README, or from the golden files in tests/golden (which were written
+rules in the CHANGELOG and docs/reference.md, or from the golden files in tests/golden (which were written
 from the raw scanner files). No expected value is taken from scanfuse output. The program's own
 output is never compared with another run of the same program, except where the rule under test
 says that two runs must agree (S11, S12) and the expected value is checked as well.

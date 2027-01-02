@@ -4,11 +4,11 @@
 
 Report vulnerabilities privately through GitHub's [private vulnerability reporting](https://github.com/gencay-e/scanfuse/security/advisories/new) rather than opening a public issue.
 
-Supported versions: `1.5.x`.
+Supported versions: `1.6.x`.
 
 ## Security controls
 
-`scanfuse` parses untrusted scanner output offline and writes Markdown, standalone HTML, JSON, CSV, SARIF, and PDF reports. The full threat model is documented in [docs/security-model.md](https://github.com/gencay-e/scanfuse/blob/main/docs/security-model.md).
+`scanfuse` parses untrusted scanner output offline and writes Markdown, standalone HTML, JSON, CSV, SARIF, PDF, and Word reports. The full threat model is documented in [docs/security-model.md](https://github.com/gencay-e/scanfuse/blob/main/docs/security-model.md).
 
 * XML parsers use `defusedxml` to block external entities and entity expansion and never fetch external DTDs.
 * Titles, host names, and IDs are escaped as plain text in Markdown and HTML. Standalone HTML is cleaned through an `nh3` allowlist permitting only formatting tags and `http`, `https`, and `mailto` URLs.

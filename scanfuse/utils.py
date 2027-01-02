@@ -1,4 +1,5 @@
 import re
+from typing import Literal, cast
 
 from scanfuse.models import (
     PACKAGE_MERGE_RULE,
@@ -33,19 +34,19 @@ _GLOBAL_ID = re.compile(r"^(CVE-\d{4}-\d{4,}|GHSA(-[0-9a-z]{4}){3})$", re.IGNORE
 
 MAX_SLUG = 100
 
-_CVSS_V3_V4 = re.compile(r"CVSS:(4\.0|3\.\d)/", re.IGNORECASE)
+_CVSS_V3_V4 = re.compile(r"CVSS:(4\.0|3\.[01])/", re.IGNORECASE)
 _CVSS_V2 = re.compile(r"\(?(?:CVSS2#)?AV:[LAN]/AC:[HML]/Au:[MSN]/", re.IGNORECASE)
 _CVSS_RANK = {"4": 3, "3": 2, "2": 1}
 
 
-def cvss_version(vector: str | None) -> str | None:
+def cvss_version(vector: str | None) -> Literal["4.0", "3.1", "3.0", "2.0"] | None:
     """CVSS version of a vector: '4.0', '3.1', '3.0' or '2.0', or None when it cannot be told.
     v3 and v4 vectors start with 'CVSS:3.x/' or 'CVSS:4.0/'; v2 vectors have no version prefix
     (sometimes 'CVSS2#') and use the 'Au:' metric."""
     text = (vector or "").strip()
     match = _CVSS_V3_V4.match(text)
     if match:
-        return match.group(1)
+        return cast(Literal["4.0", "3.1", "3.0"], match.group(1))
     return "2.0" if _CVSS_V2.match(text) else None
 
 
@@ -124,8 +125,13 @@ _CVE = re.compile(r"CVE-\d{4}-\d{4,}", re.IGNORECASE)
 
 def _package_vulnerability(f: Finding) -> str | None:
     """The id in the title `<id> in <package>` that --merge-packages gives, or None."""
+    if f._package_id:
+        return f._package_id
+    tools = {tool.strip().lower() for tool in f.source_tool.split(",") if tool.strip()}
+    if f._package is None and (not tools or not tools <= {"trivy", "grype"}):
+        return None
     first, _, rest = f.title.partition(" in ")
-    return first if rest and first in f.identifiers else None
+    return first if rest and first.casefold() in {ident.casefold() for ident in f.identifiers} else None
 
 
 def name_by_package(findings: list[Finding]) -> list[Finding]:
@@ -133,11 +139,11 @@ def name_by_package(findings: list[Finding]) -> list[Finding]:
     with the CVE as the id if the finding has exactly one, else the id the scanner gave."""
     result = []
     for finding in findings:
-        if finding._package and finding.identifiers:
+        if finding._package and finding.identifiers and not finding._package_id:
             cves = [i for i in finding.identifiers if _CVE.fullmatch(i)]
             title = f"{cves[0] if len(cves) == 1 else finding.identifiers[0]} in {finding._package}"
             if title != finding.title:
-                reported = finding.title
+                reported = finding._reported_title or finding.title
                 finding = finding.model_copy(update={"title": title})
                 finding._reported_title = reported
         result.append(finding)
@@ -248,7 +254,7 @@ def deduplicate_findings(findings: list[Finding], packages: bool = False) -> lis
     same package are the same finding, whatever title and further ids the tools give.
     """
     if packages:
-        findings = name_by_package(findings)
+        findings = _unify_package_titles(name_by_package(findings))
     # Group allocation must not depend on which tool's finding happened to arrive first:
     # a finding from a second tool can otherwise join either of two same-tool id groups.
     buckets: dict[_Identity, list[tuple[int, Finding]]] = {}
@@ -286,6 +292,81 @@ def deduplicate_findings(findings: list[Finding], packages: bool = False) -> lis
     return [finding for _index, finding, _originals in groups]
 
 
+def _unify_package_titles(findings: list[Finding]) -> list[Finding]:
+    """Unify Trivy/Grype package findings in the same package, port and places when they share a
+    global ID, agree on same-tool local IDs, and describe at most one CVE."""
+    by_bucket: dict[tuple[str, str | None, _Place], list[int]] = {}
+    for index, finding in enumerate(findings):
+        if _package_vulnerability(finding):
+            pkg = (finding._package or finding.title.partition(" in ")[2]).strip().casefold()
+            if pkg:
+                by_bucket.setdefault((pkg, finding.port, finding.places(logical=True)), []).append(index)
+
+    result = list(findings)
+    for indices in by_bucket.values():
+        if len(indices) < 2:
+            continue
+        parent = {i: i for i in indices}
+
+        def find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        owner: dict[str, int] = {}
+        for i in indices:
+            for gid in _global_ids(result[i]):
+                if gid in owner:
+                    ra, rb = find(i), find(owner[gid])
+                    if ra != rb:
+                        parent[ra] = rb
+                else:
+                    owner[gid] = i
+
+        components: dict[int, list[int]] = {}
+        for i in indices:
+            components.setdefault(find(i), []).append(i)
+        for members in components.values():
+            titles = {result[i].title for i in members}
+            if len(titles) < 2:
+                continue
+            cves = sorted({ident.upper() for i in members for ident in result[i].identifiers if _CVE.fullmatch(ident)})
+            if len(cves) > 1:
+                continue
+            comp_ids: _SourceIds = {}
+            compatible = True
+            for i in members:
+                if not _compatible(comp_ids, result[i]):
+                    compatible = False
+                    break
+                comp_ids.update(_explicit_tool_ids(result[i]))
+            if not compatible:
+                continue
+            pkg_display = min(
+                (result[i]._package or result[i].title.partition(" in ")[2] for i in members),
+                key=lambda name: (name.casefold(), name),
+            )
+            if len(cves) == 1:
+                canonical = f"{cves[0]} in {pkg_display}"
+            else:
+                canonical = min(titles, key=lambda t: (t.casefold(), t))
+            canonical_id = canonical.partition(" in ")[0]
+            for i in members:
+                f = result[i]
+                if f.title != canonical:
+                    reported = f._reported_title or f.title
+                    updated = f.model_copy(update={"title": canonical})
+                    updated._reported_title = reported
+                    updated._package_id = canonical_id
+                    result[i] = updated
+                elif not f._package_id:
+                    updated = f.model_copy()
+                    updated._package_id = canonical_id
+                    result[i] = updated
+    return result
+
+
 def _explain_package(finding: Finding, originals: list[Finding]) -> Finding:
     """Keep what the common title of a package finding would hide."""
     vulnerability = _package_vulnerability(finding)
@@ -300,6 +381,12 @@ def _explain_package(finding: Finding, originals: list[Finding]) -> Finding:
         text = f"{finding._reported_title}\n\n{finding.description}".strip()
         finding = finding.model_copy(update={"description": text})
     return finding
+
+
+def _distinct_fixes(texts: dict[str, None]) -> list[str]:
+    """The texts without lines that another text of several lines already has."""
+    in_blocks = {line for text in texts if "\n" in text for line in text.split("\n")}
+    return [text for text in texts if "\n" in text or text not in in_blocks]
 
 
 def _merge_group(originals: list[Finding]) -> Finding:
@@ -386,13 +473,20 @@ def _merge_group(originals: list[Finding]) -> Finding:
                     match.ip = host.ip
                 index_host(position)
                 match.os = _merge_os(match.os, host.os)
-        only_host = host_key(f.hosts[0]) if len(f.hosts) == 1 else None
-        if only_host and len(names_by_ip.get(only_host.lower(), ())) > 1:
+        only_key = host_key(f.hosts[0]) if len(f.hosts) == 1 else None
+        only_host = only_key
+        if only_key and len(names_by_ip.get(only_key.lower(), ())) > 1:
             only_host = host_label(f.hosts[0])
         for ev in f.evidence:
             # Evidence of a finding with one host belongs to that host. This is what lets
             # --host drop the evidence of other hosts after a merge.
-            ev_hosts = ev.hosts or ([only_host] if only_host else [])
+            if ev.hosts:
+                ev_hosts = [
+                    only_host if (only_key and only_host and h.strip().lower() == only_key.lower()) else h
+                    for h in ev.hosts
+                ]
+            else:
+                ev_hosts = [only_host] if only_host else []
             known_ev = evidence_index.get((ev.type, ev.data, ev.code))
             tool = ev.source or f.source_tool
             inputs = ev.input_files or ([f.input_file] if f.input_file else [])
@@ -403,9 +497,11 @@ def _merge_group(originals: list[Finding]) -> Finding:
             else:
                 known_ev.input_files = list(dict.fromkeys([*known_ev.input_files, *inputs]))
                 # Same evidence from another tool or host: keep one copy and list every tool and host.
-                tools_seen = (known_ev.source or "").split(", ")
-                if tool not in tools_seen:
-                    known_ev.source = ", ".join([t for t in tools_seen if t] + [tool])
+                tools_seen = [t.strip() for t in (known_ev.source or "").split(",") if t.strip()]
+                for part in (p.strip() for p in tool.split(",") if p.strip()):
+                    if part not in tools_seen:
+                        tools_seen.append(part)
+                known_ev.source = ", ".join(tools_seen)
                 if ev_hosts and known_ev.hosts:
                     known_ev.hosts = list(dict.fromkeys([*known_ev.hosts, *ev_hosts]))
                 elif not ev_hosts:
@@ -417,7 +513,8 @@ def _merge_group(originals: list[Finding]) -> Finding:
     base.identifiers = identifiers
     unique_obs = {
         (o.host, o.method, o.location, o.source_tool,
-         o.physical_location.model_dump_json() if o.physical_location else None): o
+         o.physical_location.model_dump_json() if o.physical_location else None,
+         tuple(ll.model_dump_json() for ll in o.logical_locations)): o
         for f in originals for o in f.observations
     }
     base.observations = [o.model_copy() for o in unique_obs.values()]
@@ -452,17 +549,21 @@ def _merge_group(originals: list[Finding]) -> Finding:
         base.cvss_vector = cvss_from.cvss_vector if cvss_from else None
 
     # Mark CVSS vector conflict if merged findings had different base metrics.
-    _CVSS_BASE_KEYS = frozenset({'AV', 'AC', 'PR', 'UI', 'S', 'C', 'I', 'A'})
+    _CVSS_BASE_KEYS = frozenset({
+        'AV', 'AC', 'AT', 'PR', 'UI', 'AU', 'S', 'C', 'I', 'A', 'VC', 'VI', 'VA', 'SC', 'SI', 'SA',
+    })
 
     def _cvss_base_metrics(vec: str | None) -> frozenset[tuple[str, str]]:
         if not vec:
             return frozenset()
+        cleaned = re.sub(r"(?i)^CVSS2#", "", vec.strip().strip("()"))
         metrics = set()
-        for part in vec.split("/"):
+        for part in cleaned.split("/"):
             if ":" in part:
                 key, value = part.split(":", 1)
-                if key in _CVSS_BASE_KEYS:
-                    metrics.add((key, value))
+                norm_key = key.strip().upper()
+                if norm_key in _CVSS_BASE_KEYS:
+                    metrics.add((norm_key, value.strip().upper()))
         return frozenset(metrics)
 
     vectors = [f.cvss_vector for f in originals if f.cvss_vector]
@@ -473,7 +574,16 @@ def _merge_group(originals: list[Finding]) -> Finding:
 
     # Stable summary selection; every original text stays in `sources`.
     base.description = next((f.description for f in summary_order if f.description), base.description)
-    base.remediation = next((f.remediation for f in summary_order if f.remediation), None)
+    fixes: dict[str, dict[str, None]] = {}
+    # From the original reports, so that merging in several steps gives the same text.
+    reports = [record for f in summary_order for record in f.sources or [_record(f)]]
+    for record in sorted(reports, key=lambda r: (r.source_tool, r.description, r.remediation or "")):
+        if text := (record.remediation or "").replace("\r\n", "\n").replace("\r", "\n").strip():
+            fixes.setdefault(record.source_tool, {})[text] = None
+    # One tool can name a fix for each package: the tool with the most fixes gives the text. The
+    # advice of the other tools stays in `sources`.
+    chosen = max(map(_distinct_fixes, fixes.values()), key=len, default=[])
+    base.remediation = ("\n\n" if any("\n\n" in text for text in chosen) else "\n").join(chosen) or None
     base.input_file = None
     base.merge = _explanation(base, unique_sources, severity_from, cvss_from)
     return base

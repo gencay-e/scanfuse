@@ -6,6 +6,11 @@
 
 **Source**: trivy
 
+**Affected**:
+
+- local go.mod
+
+
 **Identifiers**: CVE-2024-42488, CWE-362
 
 ## Description

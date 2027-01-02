@@ -2,7 +2,7 @@
 <html lang='en'>
 <head>
 <meta charset='utf-8'>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Lno+9UslxK6BnZIDDHJPHGDHqMxsWxnSXEm6ue+0XBs='; style-src 'sha256-mBFU3uEJO7ZE9gifLqpJGg6SB76vTY0+K0GwG+wpxQM='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CeOemwfXcpW9nGhrV4aULQ/DqXv7euJf/txR/AvXTmc='; style-src 'sha256-AShBbN7HvORrhTWkIHiqAjXJJtGJHhUnIymwSX5VuFI='; base-uri 'none'; form-action 'none'">
 <meta name='viewport' content='width=device-width, initial-scale=1'>
 <meta name='color-scheme' content='light dark'>
 <title>Pentest Report</title>
@@ -15,7 +15,9 @@
 :root[data-theme="light"] { color-scheme: light; }
 @media print {
   :root { --fg: #24292f !important; --bg: #ffffff !important; --muted-bg: #f6f8fa !important; --border: #d0d7de !important; --head-bg: #eaeef2 !important; --link: #0969da !important; color-scheme: light !important; }
-  .filter-bar { display: none !important; }
+  /* With an active filter, the number of findings shown stays on paper. */
+  .filter-bar { margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; }
+  .filter-bar > :not(#filterCount), #filterCount:empty { display: none !important; }
   /* Paper does not scroll. */
   pre { white-space: pre-wrap !important; overflow: visible !important; }
 }
@@ -30,7 +32,16 @@ hr { margin: 40px 0; border: 0; border-top: 2px solid var(--border); }
 .filter-bar { padding: 15px; background: var(--muted-bg); border: 1px solid var(--border); margin-bottom: 20px; border-radius: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .incomplete-banner { padding: 12px 15px; margin-bottom: 20px; border: 2px solid #cf222e; border-radius: 4px; background: var(--muted-bg); }
 .filter-bar input, .filter-bar select { padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); }
+.logo { max-width: 240px; max-height: 120px; }
 .filter-bar input { width: 20rem; max-width: 100%; box-sizing: border-box; }
+/* The severity colors of the PDF. White text on them has a contrast of at least 4.5:1. */
+.sev { display: inline-block; min-width: 4.5em; padding: 0 0.5em; border-radius: 4px; color: #ffffff; font-size: 0.85em; font-weight: 600; text-align: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.finding-block > h1:first-of-type { padding-left: 0.4em; border-left: 0.2em solid; }
+.sev-critical { background: #b91c1c; } [data-severity="Critical"] > h1:first-of-type { border-color: #b91c1c; }
+.sev-high { background: #c2410c; } [data-severity="High"] > h1:first-of-type { border-color: #c2410c; }
+.sev-medium { background: #a16207; } [data-severity="Medium"] > h1:first-of-type { border-color: #a16207; }
+.sev-low { background: #1d4ed8; } [data-severity="Low"] > h1:first-of-type { border-color: #1d4ed8; }
+.sev-info { background: #475569; } [data-severity="Info"] > h1:first-of-type { border-color: #475569; }
 </style>
 </head>
 <body>
@@ -45,7 +56,7 @@ hr { margin: 40px 0; border: 0; border-top: 2px solid var(--border); }
     <option value="Low">Low</option>
     <option value="Info">Info</option>
   </select>
-  <span id="filterCount" role="status"></span>
+  <span id="filterCount" role="status" data-count-template="{shown} of {total} findings"></span>
   <label for="reportTheme">Theme</label>
   <select id="reportTheme">
     <option value="system">System</option>
@@ -100,8 +111,10 @@ function filterFindings() {
     const entry = overview.get(el.id);
     if (entry) entry.style.display = visible ? '' : 'none';
   });
-  document.getElementById('filterCount').textContent =
-    (search || sev !== 'All') ? `${shown} of ${blocks.length} findings` : '';
+  const countEl = document.getElementById('filterCount');
+  const countTpl = countEl.dataset.countTemplate || '{shown} of {total} findings';
+  countEl.textContent =
+    (search || sev !== 'All') ? countTpl.replace('{shown}', shown).replace('{total}', blocks.length) : '';
 }
 </script>
 <h1>Pentest Report Summary</h1>
@@ -110,7 +123,7 @@ function filterFindings() {
 <h2>Filters</h2>
 <p>This report is filtered: only severity Medium and higher.</p>
 <h2>Executive Summary</h2>
-<p>Total Findings: 50</p>
+<p>Total Findings: 39 (50 occurrences)</p>
 <h3>Risk Matrix</h3>
 <table>
 <thead>
@@ -121,79 +134,68 @@ function filterFindings() {
 </thead>
 <tbody>
 <tr>
-<td>Critical</td>
+<td><span class="sev sev-critical">Critical</span></td>
 <td>1</td>
 </tr>
 <tr>
-<td>High</td>
-<td>16</td>
+<td><span class="sev sev-high">High</span></td>
+<td>13</td>
 </tr>
 <tr>
-<td>Medium</td>
-<td>33</td>
+<td><span class="sev sev-medium">Medium</span></td>
+<td>25</td>
 </tr>
 <tr>
-<td>Low</td>
+<td><span class="sev sev-low">Low</span></td>
 <td>0</td>
 </tr>
 <tr>
-<td>Info</td>
+<td><span class="sev sev-info">Info</span></td>
 <td>0</td>
 </tr>
 </tbody>
 </table>
 <h2>Findings Overview</h2>
 <ul>
-<li>[Critical] <a href="#moby-authz-zero-length-regression" rel="noopener noreferrer">moby: Authz zero length regression</a> (Source: trivy, 1 host)</li>
-<li>[High] <a href="#ssl-scanner-offer-sslv3" rel="noopener noreferrer">[SSL Scanner] Offer SSLv3</a> at / (Source: burp, 1 host)</li>
-<li>[High] <a href="#ssl-scanner-poodle-sslv3" rel="noopener noreferrer">[SSL Scanner] POODLE (SSLv3)</a> at / (Source: burp, 1 host)</li>
-<li>[High] <a href="#asymmetric-private-key" rel="noopener noreferrer">Asymmetric Private Key</a> (Source: trivy, 1 host)</li>
-<li>[High] <a href="#attacker-can-cause-kyverno-user-to-unintentionally-consume-insecure-image" rel="noopener noreferrer">Attacker can cause Kyverno user to unintentionally consume insecure image</a> (Source: trivy, 1 host)</li>
-<li>[High] <a href="#cilium-has-insecure-ipsec-transport-encryption" rel="noopener noreferrer">Cilium has insecure IPsec transport encryption</a> (Source: trivy, 1 host)</li>
-<li>[High] <a href="#cilium-leaks-sensitive-information-in-cilium-bugtool" rel="noopener noreferrer">Cilium leaks sensitive information in cilium-bugtool</a> (Source: trivy, 1 host)</li>
-<li>[High] <a href="#cross-site-scripting" rel="noopener noreferrer">Cross Site Scripting</a> at /demo/EvalInjection2.php [command parameter] (Source: zap, 1 host)</li>
-<li>[High] <a href="#cross-site-scripting-1" rel="noopener noreferrer">Cross Site Scripting</a> at /demo/XSS-reflected2.php [username parameter] (Source: zap, 1 host)</li>
-<li>[High] <a href="#cross-site-scripting-2" rel="noopener noreferrer">Cross Site Scripting</a> at /demo/XPathInjection2.php [username parameter] (Source: zap, 1 host)</li>
-<li>[High] <a href="#cross-site-scripting-3" rel="noopener noreferrer">Cross Site Scripting</a> at /demo/XPathInjection2.php [password parameter] (Source: zap, 1 host)</li>
-<li>[High] <a href="#external-service-interaction-dns" rel="noopener noreferrer">External service interaction (DNS)</a> at / (Source: burp, 1 host)</li>
-<li>[High] <a href="#intermittent-http-policy-bypass" rel="noopener noreferrer">Intermittent HTTP policy bypass</a> (Source: trivy, 1 host)</li>
-<li>[High] <a href="#kyverno-s-policyexception-objects-can-be-created-in-any-namespace-by-default" rel="noopener noreferrer">Kyverno's PolicyException objects can be created in any namespace by default</a> (Source: trivy, 1 host)</li>
-<li>[High] <a href="#path-traversal" rel="noopener noreferrer">Path Traversal</a> at /demo/PathTraversal.php?action=%5cWindows%5csystem.ini [action parameter] (Source: zap, 1 host)</li>
-<li>[High] <a href="#sql-injection" rel="noopener noreferrer">SQL Injection</a> at /demo/SQLI2.php [username parameter] (Source: zap, 1 host)</li>
-<li>[High] <a href="#sql-injection-fingerprinting" rel="noopener noreferrer">SQL Injection Fingerprinting</a> at /demo/SQLI2.php [username parameter] (Source: zap, 1 host)</li>
-<li>[Medium] <a href="#ssl-scanner-breach" rel="noopener noreferrer">[SSL Scanner] BREACH</a> at / (Source: burp, 1 host)</li>
-<li>[Medium] <a href="#cilium-s-cidr-deny-policies-may-not-take-effect-when-a-more-narrow-cidr-allow-is-present" rel="noopener noreferrer">Cilium's CIDR deny policies may not take effect when a more narrow CIDR allow is present</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#cosign-malicious-artifects-can-cause-machine-wide-denial-of-service" rel="noopener noreferrer">cosign: Malicious artifects can cause machine-wide denial of service</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#cosign-malicious-attachments-can-cause-system-wide-denial-of-service" rel="noopener noreferrer">cosign: Malicious attachments can cause system-wide denial of service</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#cross-site-request-forgery" rel="noopener noreferrer">Cross Site Request Forgery</a> at /demo/XSS-reflected.php (Source: zap, 1 host)</li>
-<li>[Medium] <a href="#cross-site-request-forgery-1" rel="noopener noreferrer">Cross Site Request Forgery</a> at /demo/LDAPInjection.php (Source: zap, 1 host)</li>
-<li>[Medium] <a href="#cross-site-request-forgery-2" rel="noopener noreferrer">Cross Site Request Forgery</a> at /demo/EvalInjection.php (Source: zap, 1 host)</li>
-<li>[Medium] <a href="#cross-site-request-forgery-3" rel="noopener noreferrer">Cross Site Request Forgery</a> at /demo/SQLI.php (Source: zap, 1 host)</li>
-<li>[Medium] <a href="#cross-site-request-forgery-4" rel="noopener noreferrer">Cross Site Request Forgery</a> at /demo/XSS-cookie.php (Source: zap, 1 host)</li>
-<li>[Medium] <a href="#cross-site-request-forgery-5" rel="noopener noreferrer">Cross Site Request Forgery</a> at /demo/XPathInjection.php (Source: zap, 1 host)</li>
-<li>[Medium] <a href="#cross-site-request-forgery-6" rel="noopener noreferrer">Cross Site Request Forgery</a> at /demo/FormatString.php (Source: zap, 1 host)</li>
-<li>[Medium] <a href="#cross-site-request-forgery-7" rel="noopener noreferrer">Cross Site Request Forgery</a> at /demo/OSCommandInjection.php (Source: zap, 1 host)</li>
-<li>[Medium] <a href="#directory-browsing" rel="noopener noreferrer">Directory browsing</a> at /demo/DirectoryIndexing/ (Source: zap, 1 host)</li>
-<li>[Medium] <a href="#go-retryablehttp-url-might-write-sensitive-information-to-log-file" rel="noopener noreferrer">go-retryablehttp: url might write sensitive information to log file</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#golang-net-http-x-net-http2-unlimited-number-of-continuation-frames-causes-dos" rel="noopener noreferrer">golang: net/http, x/net/http2: unlimited number of CONTINUATION frames causes DoS</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#jose-go-improper-handling-of-highly-compressed-data" rel="noopener noreferrer">jose-go: improper handling of highly compressed data</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#jwt-token" rel="noopener noreferrer">JWT token</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#jwt-token-1" rel="noopener noreferrer">JWT token</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#kyverno-resource-with-a-deletiontimestamp-may-allow-policy-circumvention" rel="noopener noreferrer">Kyverno resource with a deletionTimestamp may allow policy circumvention</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#kyverno-seccomp-control-can-be-circumvented" rel="noopener noreferrer">kyverno seccomp control can be circumvented</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#kyverno-vulnerable-due-to-usage-of-insecure-cipher" rel="noopener noreferrer">Kyverno vulnerable due to usage of insecure cipher</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#mholt-archiver-path-traversal-vulnerability" rel="noopener noreferrer">mholt/archiver: path traversal vulnerability</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#microsoft-windows-remote-desktop-protocol-server-man-in-the-middle-weakness" rel="noopener noreferrer">Microsoft Windows Remote Desktop Protocol Server Man-in-the-Middle Weakness</a> (Source: nessus, 2 hosts)</li>
-<li>[Medium] <a href="#opa-opa-smb-force-authentication" rel="noopener noreferrer">opa: OPA SMB Force-Authentication</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#policy-bypass-for-host-firewall-policy-due-to-race-condition-in-cilium-agent" rel="noopener noreferrer">Policy bypass for Host Firewall policy due to race condition in Cilium agent</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#smb-signing-disabled" rel="noopener noreferrer">SMB Signing Disabled</a> (Source: nessus, 2 hosts)</li>
-<li>[Medium] <a href="#ssl-certificate" rel="noopener noreferrer">SSL certificate</a> at / (Source: burp, 1 host)</li>
-<li>[Medium] <a href="#strict-transport-security-misconfiguration" rel="noopener noreferrer">Strict Transport Security Misconfiguration</a> at / (Source: burp, 1 host)</li>
-<li>[Medium] <a href="#terminal-services-encryption-level-is-medium-or-low" rel="noopener noreferrer">Terminal Services Encryption Level is Medium or Low</a> (Source: nessus, 2 hosts)</li>
-<li>[Medium] <a href="#unencrypted-ingress-health-traffic-when-using-wireguard-transparent-encryption" rel="noopener noreferrer">Unencrypted ingress/health traffic when using Wireguard transparent encryption</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#unencrypted-traffic-between-nodes-when-using-ipsec-and-l7-policies" rel="noopener noreferrer">Unencrypted traffic between nodes when using IPsec and L7 policies</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#unencrypted-traffic-between-nodes-when-using-wireguard-and-l7-policies" rel="noopener noreferrer">Unencrypted traffic between nodes when using WireGuard and L7 policies</a> (Source: trivy, 1 host)</li>
-<li>[Medium] <a href="#unencrypted-traffic-between-pods-when-using-wireguard-and-an-external-kvstore" rel="noopener noreferrer">Unencrypted traffic between pods when using Wireguard and an external kvstore</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-critical">Critical</span> <a href="#moby-authz-zero-length-regression" rel="noopener noreferrer">moby: Authz zero length regression</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-high">High</span> <a href="#ssl-scanner-offer-sslv3" rel="noopener noreferrer">[SSL Scanner] Offer SSLv3</a> at / (Source: burp, 1 host)</li>
+<li><span class="sev sev-high">High</span> <a href="#ssl-scanner-poodle-sslv3" rel="noopener noreferrer">[SSL Scanner] POODLE (SSLv3)</a> at / (Source: burp, 1 host)</li>
+<li><span class="sev sev-high">High</span> <a href="#asymmetric-private-key" rel="noopener noreferrer">Asymmetric Private Key</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-high">High</span> <a href="#attacker-can-cause-kyverno-user-to-unintentionally-consume-insecure-image" rel="noopener noreferrer">Attacker can cause Kyverno user to unintentionally consume insecure image</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-high">High</span> <a href="#cilium-has-insecure-ipsec-transport-encryption" rel="noopener noreferrer">Cilium has insecure IPsec transport encryption</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-high">High</span> <a href="#cilium-leaks-sensitive-information-in-cilium-bugtool" rel="noopener noreferrer">Cilium leaks sensitive information in cilium-bugtool</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-high">High</span> <a href="#cross-site-scripting" rel="noopener noreferrer">Cross Site Scripting</a> at 4 locations (Source: zap, 1 host)</li>
+<li><span class="sev sev-high">High</span> <a href="#external-service-interaction-dns" rel="noopener noreferrer">External service interaction (DNS)</a> at / (Source: burp, 1 host)</li>
+<li><span class="sev sev-high">High</span> <a href="#intermittent-http-policy-bypass" rel="noopener noreferrer">Intermittent HTTP policy bypass</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-high">High</span> <a href="#kyverno-s-policyexception-objects-can-be-created-in-any-namespace-by-default" rel="noopener noreferrer">Kyverno's PolicyException objects can be created in any namespace by default</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-high">High</span> <a href="#path-traversal" rel="noopener noreferrer">Path Traversal</a> at /demo/PathTraversal.php?action=%5cWindows%5csystem.ini [action parameter] (Source: zap, 1 host)</li>
+<li><span class="sev sev-high">High</span> <a href="#sql-injection" rel="noopener noreferrer">SQL Injection</a> at /demo/SQLI2.php [username parameter] (Source: zap, 1 host)</li>
+<li><span class="sev sev-high">High</span> <a href="#sql-injection-fingerprinting" rel="noopener noreferrer">SQL Injection Fingerprinting</a> at /demo/SQLI2.php [username parameter] (Source: zap, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#ssl-scanner-breach" rel="noopener noreferrer">[SSL Scanner] BREACH</a> at / (Source: burp, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#cilium-s-cidr-deny-policies-may-not-take-effect-when-a-more-narrow-cidr-allow-is-present" rel="noopener noreferrer">Cilium's CIDR deny policies may not take effect when a more narrow CIDR allow is present</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#cosign-malicious-artifects-can-cause-machine-wide-denial-of-service" rel="noopener noreferrer">cosign: Malicious artifects can cause machine-wide denial of service</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#cosign-malicious-attachments-can-cause-system-wide-denial-of-service" rel="noopener noreferrer">cosign: Malicious attachments can cause system-wide denial of service</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#cross-site-request-forgery" rel="noopener noreferrer">Cross Site Request Forgery</a> at 8 locations (Source: zap, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#directory-browsing" rel="noopener noreferrer">Directory browsing</a> at /demo/DirectoryIndexing/ (Source: zap, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#go-retryablehttp-url-might-write-sensitive-information-to-log-file" rel="noopener noreferrer">go-retryablehttp: url might write sensitive information to log file</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#golang-net-http-x-net-http2-unlimited-number-of-continuation-frames-causes-dos" rel="noopener noreferrer">golang: net/http, x/net/http2: unlimited number of CONTINUATION frames causes DoS</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#jose-go-improper-handling-of-highly-compressed-data" rel="noopener noreferrer">jose-go: improper handling of highly compressed data</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#jwt-token" rel="noopener noreferrer">JWT token</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#kyverno-resource-with-a-deletiontimestamp-may-allow-policy-circumvention" rel="noopener noreferrer">Kyverno resource with a deletionTimestamp may allow policy circumvention</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#kyverno-seccomp-control-can-be-circumvented" rel="noopener noreferrer">kyverno seccomp control can be circumvented</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#kyverno-vulnerable-due-to-usage-of-insecure-cipher" rel="noopener noreferrer">Kyverno vulnerable due to usage of insecure cipher</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#mholt-archiver-path-traversal-vulnerability" rel="noopener noreferrer">mholt/archiver: path traversal vulnerability</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#microsoft-windows-remote-desktop-protocol-server-man-in-the-middle-weakness" rel="noopener noreferrer">Microsoft Windows Remote Desktop Protocol Server Man-in-the-Middle Weakness</a> (Source: nessus, 2 hosts)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#opa-opa-smb-force-authentication" rel="noopener noreferrer">opa: OPA SMB Force-Authentication</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#policy-bypass-for-host-firewall-policy-due-to-race-condition-in-cilium-agent" rel="noopener noreferrer">Policy bypass for Host Firewall policy due to race condition in Cilium agent</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#smb-signing-disabled" rel="noopener noreferrer">SMB Signing Disabled</a> (Source: nessus, 2 hosts)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#ssl-certificate" rel="noopener noreferrer">SSL certificate</a> at / (Source: burp, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#strict-transport-security-misconfiguration" rel="noopener noreferrer">Strict Transport Security Misconfiguration</a> at / (Source: burp, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#terminal-services-encryption-level-is-medium-or-low" rel="noopener noreferrer">Terminal Services Encryption Level is Medium or Low</a> (Source: nessus, 2 hosts)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#unencrypted-ingress-health-traffic-when-using-wireguard-transparent-encryption" rel="noopener noreferrer">Unencrypted ingress/health traffic when using Wireguard transparent encryption</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#unencrypted-traffic-between-nodes-when-using-ipsec-and-l7-policies" rel="noopener noreferrer">Unencrypted traffic between nodes when using IPsec and L7 policies</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#unencrypted-traffic-between-nodes-when-using-wireguard-and-l7-policies" rel="noopener noreferrer">Unencrypted traffic between nodes when using WireGuard and L7 policies</a> (Source: trivy, 1 host)</li>
+<li><span class="sev sev-medium">Medium</span> <a href="#unencrypted-traffic-between-pods-when-using-wireguard-and-an-external-kvstore" rel="noopener noreferrer">Unencrypted traffic between pods when using Wireguard and an external kvstore</a> (Source: trivy, 1 host)</li>
 </ul>
 <h2>Affected Hosts</h2>
 <ul>
@@ -203,356 +205,20 @@ function filterFindings() {
 <li>10.31.112.24 (qa3app04)</li>
 <li>10.31.112.23 (qa3app03)</li>
 </ul>
-<div id="cross-site-request-forgery" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/xss-reflected.php zap-plugin:10014 10.2.100.1"><hr>
+<div id="cross-site-request-forgery" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/xss-reflected.php 10.2.100.1 /demo/ldapinjection.php 10.2.100.1 /demo/evalinjection.php 10.2.100.1 /demo/sqli.php 10.2.100.1 /demo/xss-cookie.php 10.2.100.1 /demo/xpathinjection.php 10.2.100.1 /demo/formatstring.php 10.2.100.1 /demo/oscommandinjection.php zap-plugin:10014 10.2.100.1"><hr>
 <h1>Cross Site Request Forgery</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>Source</strong>: zap</p>
 <p><strong>Port</strong>: 80/tcp</p>
 <p><strong>Affected</strong>:</p>
 <ul>
 <li>10.2.100.1 /demo/XSS-reflected.php</li>
-</ul>
-<p><strong>Identifiers</strong>: zap-plugin:10014</p>
-<h2>Description</h2>
-<p>A cross-site request forgery is an attack that involves forcing a victim to send an HTTP request to a target destination without their knowledge or intent in order to perform an action as the victim. The underlying cause is application functionality using predictable URL/form actions in a repeatable way. The nature of the attack is that CSRF exploits the trust that a web site has for a user. By contrast, cross-site scripting (XSS) exploits the trust that a user has for a web site. Like XSS, CSRF attacks are not necessarily cross-site, but they can be. Cross-site request forgery is also known as CSRF, XSRF, one-click attack, session riding, confused deputy, and sea surf.</p>
-<p>CSRF attacks are effective in a number of situations, including:</p>
-<ul>
-<li>The victim has an active session on the target site.</li>
-<li>The victim is authenticated via HTTP auth on the target site.</li>
-<li>The victim is on the same local network as the target site.</li>
-</ul>
-<p>CSRF has primarily been used to perform an action against a target site using the victim's privileges, but recent techniques have been discovered to disclose information by gaining access to the response. The risk of information disclosure is dramatically increased when the target site is vulnerable to XSS, because XSS can be used as a platform for CSRF, allowing the attack to operate within the bounds of the same-origin policy.</p>
-<h2>Remediation</h2>
-<p>Phase: Architecture and Design
-Use a vetted library or framework that does not allow this weakness to occur or provides constructs that make this weakness easier to avoid.
-For example, use anti-CSRF packages such as the OWASP CSRFGuard.</p>
-<p>Phase: Implementation
-Ensure that your application is free of cross-site scripting issues, because most CSRF defenses can be bypassed using attacker-controlled script.</p>
-<p>Phase: Architecture and Design
-Generate a unique nonce for each form, place the nonce into the form, and verify the nonce upon receipt of the form. Be sure that the nonce is not predictable (CWE-330).
-Note that this can be bypassed using XSS.</p>
-<p>Identify especially dangerous operations. When the user performs a dangerous operation, send a separate confirmation request to ensure that the user intended to perform that operation.
-Note that this can be bypassed using XSS.</p>
-<p>Use the ESAPI Session Management control.
-This control includes a component for CSRF.</p>
-<p>Do not use the GET method for any request that triggers a state change.</p>
-<p>Phase: Implementation
-Check the HTTP Referer header to see if the request originated from an expected page. This could break legitimate functionality, because users or proxies may have disabled sending the Referer for privacy reasons.</p>
-<h2>References</h2>
-<ul>
-<li><a href="http://projects.webappsec.org/Cross-Site-Request-Forgery" rel="noopener noreferrer">http://projects.webappsec.org/Cross-Site-Request-Forgery</a></li>
-<li><a href="http://cwe.mitre.org/data/definitions/352.html" rel="noopener noreferrer">http://cwe.mitre.org/data/definitions/352.html</a></li>
-</ul>
-<h2>Hosts</h2>
-<ul>
-<li>10.2.100.1</li>
-</ul>
-<h2>Evidence</h2>
-<h3>http-request</h3>
-<p>Source: zap; Hosts: 10.2.100.1</p>
-<pre><code>Request: http://10.2.100.1/demo/XSS-reflected.php
-</code></pre></div>
-<div id="cross-site-request-forgery-1" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/ldapinjection.php zap-plugin:10014 10.2.100.1"><hr>
-<h1>Cross Site Request Forgery</h1>
-<p><strong>Severity</strong>: Medium</p>
-<p><strong>Source</strong>: zap</p>
-<p><strong>Port</strong>: 80/tcp</p>
-<p><strong>Affected</strong>:</p>
-<ul>
 <li>10.2.100.1 /demo/LDAPInjection.php</li>
-</ul>
-<p><strong>Identifiers</strong>: zap-plugin:10014</p>
-<h2>Description</h2>
-<p>A cross-site request forgery is an attack that involves forcing a victim to send an HTTP request to a target destination without their knowledge or intent in order to perform an action as the victim. The underlying cause is application functionality using predictable URL/form actions in a repeatable way. The nature of the attack is that CSRF exploits the trust that a web site has for a user. By contrast, cross-site scripting (XSS) exploits the trust that a user has for a web site. Like XSS, CSRF attacks are not necessarily cross-site, but they can be. Cross-site request forgery is also known as CSRF, XSRF, one-click attack, session riding, confused deputy, and sea surf.</p>
-<p>CSRF attacks are effective in a number of situations, including:</p>
-<ul>
-<li>The victim has an active session on the target site.</li>
-<li>The victim is authenticated via HTTP auth on the target site.</li>
-<li>The victim is on the same local network as the target site.</li>
-</ul>
-<p>CSRF has primarily been used to perform an action against a target site using the victim's privileges, but recent techniques have been discovered to disclose information by gaining access to the response. The risk of information disclosure is dramatically increased when the target site is vulnerable to XSS, because XSS can be used as a platform for CSRF, allowing the attack to operate within the bounds of the same-origin policy.</p>
-<h2>Remediation</h2>
-<p>Phase: Architecture and Design
-Use a vetted library or framework that does not allow this weakness to occur or provides constructs that make this weakness easier to avoid.
-For example, use anti-CSRF packages such as the OWASP CSRFGuard.</p>
-<p>Phase: Implementation
-Ensure that your application is free of cross-site scripting issues, because most CSRF defenses can be bypassed using attacker-controlled script.</p>
-<p>Phase: Architecture and Design
-Generate a unique nonce for each form, place the nonce into the form, and verify the nonce upon receipt of the form. Be sure that the nonce is not predictable (CWE-330).
-Note that this can be bypassed using XSS.</p>
-<p>Identify especially dangerous operations. When the user performs a dangerous operation, send a separate confirmation request to ensure that the user intended to perform that operation.
-Note that this can be bypassed using XSS.</p>
-<p>Use the ESAPI Session Management control.
-This control includes a component for CSRF.</p>
-<p>Do not use the GET method for any request that triggers a state change.</p>
-<p>Phase: Implementation
-Check the HTTP Referer header to see if the request originated from an expected page. This could break legitimate functionality, because users or proxies may have disabled sending the Referer for privacy reasons.</p>
-<h2>References</h2>
-<ul>
-<li><a href="http://projects.webappsec.org/Cross-Site-Request-Forgery" rel="noopener noreferrer">http://projects.webappsec.org/Cross-Site-Request-Forgery</a></li>
-<li><a href="http://cwe.mitre.org/data/definitions/352.html" rel="noopener noreferrer">http://cwe.mitre.org/data/definitions/352.html</a></li>
-</ul>
-<h2>Hosts</h2>
-<ul>
-<li>10.2.100.1</li>
-</ul>
-<h2>Evidence</h2>
-<h3>http-request</h3>
-<p>Source: zap; Hosts: 10.2.100.1</p>
-<pre><code>Request: http://10.2.100.1/demo/LDAPInjection.php
-</code></pre></div>
-<div id="cross-site-request-forgery-2" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/evalinjection.php zap-plugin:10014 10.2.100.1"><hr>
-<h1>Cross Site Request Forgery</h1>
-<p><strong>Severity</strong>: Medium</p>
-<p><strong>Source</strong>: zap</p>
-<p><strong>Port</strong>: 80/tcp</p>
-<p><strong>Affected</strong>:</p>
-<ul>
 <li>10.2.100.1 /demo/EvalInjection.php</li>
-</ul>
-<p><strong>Identifiers</strong>: zap-plugin:10014</p>
-<h2>Description</h2>
-<p>A cross-site request forgery is an attack that involves forcing a victim to send an HTTP request to a target destination without their knowledge or intent in order to perform an action as the victim. The underlying cause is application functionality using predictable URL/form actions in a repeatable way. The nature of the attack is that CSRF exploits the trust that a web site has for a user. By contrast, cross-site scripting (XSS) exploits the trust that a user has for a web site. Like XSS, CSRF attacks are not necessarily cross-site, but they can be. Cross-site request forgery is also known as CSRF, XSRF, one-click attack, session riding, confused deputy, and sea surf.</p>
-<p>CSRF attacks are effective in a number of situations, including:</p>
-<ul>
-<li>The victim has an active session on the target site.</li>
-<li>The victim is authenticated via HTTP auth on the target site.</li>
-<li>The victim is on the same local network as the target site.</li>
-</ul>
-<p>CSRF has primarily been used to perform an action against a target site using the victim's privileges, but recent techniques have been discovered to disclose information by gaining access to the response. The risk of information disclosure is dramatically increased when the target site is vulnerable to XSS, because XSS can be used as a platform for CSRF, allowing the attack to operate within the bounds of the same-origin policy.</p>
-<h2>Remediation</h2>
-<p>Phase: Architecture and Design
-Use a vetted library or framework that does not allow this weakness to occur or provides constructs that make this weakness easier to avoid.
-For example, use anti-CSRF packages such as the OWASP CSRFGuard.</p>
-<p>Phase: Implementation
-Ensure that your application is free of cross-site scripting issues, because most CSRF defenses can be bypassed using attacker-controlled script.</p>
-<p>Phase: Architecture and Design
-Generate a unique nonce for each form, place the nonce into the form, and verify the nonce upon receipt of the form. Be sure that the nonce is not predictable (CWE-330).
-Note that this can be bypassed using XSS.</p>
-<p>Identify especially dangerous operations. When the user performs a dangerous operation, send a separate confirmation request to ensure that the user intended to perform that operation.
-Note that this can be bypassed using XSS.</p>
-<p>Use the ESAPI Session Management control.
-This control includes a component for CSRF.</p>
-<p>Do not use the GET method for any request that triggers a state change.</p>
-<p>Phase: Implementation
-Check the HTTP Referer header to see if the request originated from an expected page. This could break legitimate functionality, because users or proxies may have disabled sending the Referer for privacy reasons.</p>
-<h2>References</h2>
-<ul>
-<li><a href="http://projects.webappsec.org/Cross-Site-Request-Forgery" rel="noopener noreferrer">http://projects.webappsec.org/Cross-Site-Request-Forgery</a></li>
-<li><a href="http://cwe.mitre.org/data/definitions/352.html" rel="noopener noreferrer">http://cwe.mitre.org/data/definitions/352.html</a></li>
-</ul>
-<h2>Hosts</h2>
-<ul>
-<li>10.2.100.1</li>
-</ul>
-<h2>Evidence</h2>
-<h3>http-request</h3>
-<p>Source: zap; Hosts: 10.2.100.1</p>
-<pre><code>Request: http://10.2.100.1/demo/EvalInjection.php
-</code></pre></div>
-<div id="cross-site-request-forgery-3" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/sqli.php zap-plugin:10014 10.2.100.1"><hr>
-<h1>Cross Site Request Forgery</h1>
-<p><strong>Severity</strong>: Medium</p>
-<p><strong>Source</strong>: zap</p>
-<p><strong>Port</strong>: 80/tcp</p>
-<p><strong>Affected</strong>:</p>
-<ul>
 <li>10.2.100.1 /demo/SQLI.php</li>
-</ul>
-<p><strong>Identifiers</strong>: zap-plugin:10014</p>
-<h2>Description</h2>
-<p>A cross-site request forgery is an attack that involves forcing a victim to send an HTTP request to a target destination without their knowledge or intent in order to perform an action as the victim. The underlying cause is application functionality using predictable URL/form actions in a repeatable way. The nature of the attack is that CSRF exploits the trust that a web site has for a user. By contrast, cross-site scripting (XSS) exploits the trust that a user has for a web site. Like XSS, CSRF attacks are not necessarily cross-site, but they can be. Cross-site request forgery is also known as CSRF, XSRF, one-click attack, session riding, confused deputy, and sea surf.</p>
-<p>CSRF attacks are effective in a number of situations, including:</p>
-<ul>
-<li>The victim has an active session on the target site.</li>
-<li>The victim is authenticated via HTTP auth on the target site.</li>
-<li>The victim is on the same local network as the target site.</li>
-</ul>
-<p>CSRF has primarily been used to perform an action against a target site using the victim's privileges, but recent techniques have been discovered to disclose information by gaining access to the response. The risk of information disclosure is dramatically increased when the target site is vulnerable to XSS, because XSS can be used as a platform for CSRF, allowing the attack to operate within the bounds of the same-origin policy.</p>
-<h2>Remediation</h2>
-<p>Phase: Architecture and Design
-Use a vetted library or framework that does not allow this weakness to occur or provides constructs that make this weakness easier to avoid.
-For example, use anti-CSRF packages such as the OWASP CSRFGuard.</p>
-<p>Phase: Implementation
-Ensure that your application is free of cross-site scripting issues, because most CSRF defenses can be bypassed using attacker-controlled script.</p>
-<p>Phase: Architecture and Design
-Generate a unique nonce for each form, place the nonce into the form, and verify the nonce upon receipt of the form. Be sure that the nonce is not predictable (CWE-330).
-Note that this can be bypassed using XSS.</p>
-<p>Identify especially dangerous operations. When the user performs a dangerous operation, send a separate confirmation request to ensure that the user intended to perform that operation.
-Note that this can be bypassed using XSS.</p>
-<p>Use the ESAPI Session Management control.
-This control includes a component for CSRF.</p>
-<p>Do not use the GET method for any request that triggers a state change.</p>
-<p>Phase: Implementation
-Check the HTTP Referer header to see if the request originated from an expected page. This could break legitimate functionality, because users or proxies may have disabled sending the Referer for privacy reasons.</p>
-<h2>References</h2>
-<ul>
-<li><a href="http://projects.webappsec.org/Cross-Site-Request-Forgery" rel="noopener noreferrer">http://projects.webappsec.org/Cross-Site-Request-Forgery</a></li>
-<li><a href="http://cwe.mitre.org/data/definitions/352.html" rel="noopener noreferrer">http://cwe.mitre.org/data/definitions/352.html</a></li>
-</ul>
-<h2>Hosts</h2>
-<ul>
-<li>10.2.100.1</li>
-</ul>
-<h2>Evidence</h2>
-<h3>http-request</h3>
-<p>Source: zap; Hosts: 10.2.100.1</p>
-<pre><code>Request: http://10.2.100.1/demo/SQLI.php
-</code></pre></div>
-<div id="cross-site-request-forgery-4" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/xss-cookie.php zap-plugin:10014 10.2.100.1"><hr>
-<h1>Cross Site Request Forgery</h1>
-<p><strong>Severity</strong>: Medium</p>
-<p><strong>Source</strong>: zap</p>
-<p><strong>Port</strong>: 80/tcp</p>
-<p><strong>Affected</strong>:</p>
-<ul>
 <li>10.2.100.1 /demo/XSS-cookie.php</li>
-</ul>
-<p><strong>Identifiers</strong>: zap-plugin:10014</p>
-<h2>Description</h2>
-<p>A cross-site request forgery is an attack that involves forcing a victim to send an HTTP request to a target destination without their knowledge or intent in order to perform an action as the victim. The underlying cause is application functionality using predictable URL/form actions in a repeatable way. The nature of the attack is that CSRF exploits the trust that a web site has for a user. By contrast, cross-site scripting (XSS) exploits the trust that a user has for a web site. Like XSS, CSRF attacks are not necessarily cross-site, but they can be. Cross-site request forgery is also known as CSRF, XSRF, one-click attack, session riding, confused deputy, and sea surf.</p>
-<p>CSRF attacks are effective in a number of situations, including:</p>
-<ul>
-<li>The victim has an active session on the target site.</li>
-<li>The victim is authenticated via HTTP auth on the target site.</li>
-<li>The victim is on the same local network as the target site.</li>
-</ul>
-<p>CSRF has primarily been used to perform an action against a target site using the victim's privileges, but recent techniques have been discovered to disclose information by gaining access to the response. The risk of information disclosure is dramatically increased when the target site is vulnerable to XSS, because XSS can be used as a platform for CSRF, allowing the attack to operate within the bounds of the same-origin policy.</p>
-<h2>Remediation</h2>
-<p>Phase: Architecture and Design
-Use a vetted library or framework that does not allow this weakness to occur or provides constructs that make this weakness easier to avoid.
-For example, use anti-CSRF packages such as the OWASP CSRFGuard.</p>
-<p>Phase: Implementation
-Ensure that your application is free of cross-site scripting issues, because most CSRF defenses can be bypassed using attacker-controlled script.</p>
-<p>Phase: Architecture and Design
-Generate a unique nonce for each form, place the nonce into the form, and verify the nonce upon receipt of the form. Be sure that the nonce is not predictable (CWE-330).
-Note that this can be bypassed using XSS.</p>
-<p>Identify especially dangerous operations. When the user performs a dangerous operation, send a separate confirmation request to ensure that the user intended to perform that operation.
-Note that this can be bypassed using XSS.</p>
-<p>Use the ESAPI Session Management control.
-This control includes a component for CSRF.</p>
-<p>Do not use the GET method for any request that triggers a state change.</p>
-<p>Phase: Implementation
-Check the HTTP Referer header to see if the request originated from an expected page. This could break legitimate functionality, because users or proxies may have disabled sending the Referer for privacy reasons.</p>
-<h2>References</h2>
-<ul>
-<li><a href="http://projects.webappsec.org/Cross-Site-Request-Forgery" rel="noopener noreferrer">http://projects.webappsec.org/Cross-Site-Request-Forgery</a></li>
-<li><a href="http://cwe.mitre.org/data/definitions/352.html" rel="noopener noreferrer">http://cwe.mitre.org/data/definitions/352.html</a></li>
-</ul>
-<h2>Hosts</h2>
-<ul>
-<li>10.2.100.1</li>
-</ul>
-<h2>Evidence</h2>
-<h3>http-request</h3>
-<p>Source: zap; Hosts: 10.2.100.1</p>
-<pre><code>Request: http://10.2.100.1/demo/XSS-cookie.php
-</code></pre></div>
-<div id="cross-site-request-forgery-5" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/xpathinjection.php zap-plugin:10014 10.2.100.1"><hr>
-<h1>Cross Site Request Forgery</h1>
-<p><strong>Severity</strong>: Medium</p>
-<p><strong>Source</strong>: zap</p>
-<p><strong>Port</strong>: 80/tcp</p>
-<p><strong>Affected</strong>:</p>
-<ul>
 <li>10.2.100.1 /demo/XPathInjection.php</li>
-</ul>
-<p><strong>Identifiers</strong>: zap-plugin:10014</p>
-<h2>Description</h2>
-<p>A cross-site request forgery is an attack that involves forcing a victim to send an HTTP request to a target destination without their knowledge or intent in order to perform an action as the victim. The underlying cause is application functionality using predictable URL/form actions in a repeatable way. The nature of the attack is that CSRF exploits the trust that a web site has for a user. By contrast, cross-site scripting (XSS) exploits the trust that a user has for a web site. Like XSS, CSRF attacks are not necessarily cross-site, but they can be. Cross-site request forgery is also known as CSRF, XSRF, one-click attack, session riding, confused deputy, and sea surf.</p>
-<p>CSRF attacks are effective in a number of situations, including:</p>
-<ul>
-<li>The victim has an active session on the target site.</li>
-<li>The victim is authenticated via HTTP auth on the target site.</li>
-<li>The victim is on the same local network as the target site.</li>
-</ul>
-<p>CSRF has primarily been used to perform an action against a target site using the victim's privileges, but recent techniques have been discovered to disclose information by gaining access to the response. The risk of information disclosure is dramatically increased when the target site is vulnerable to XSS, because XSS can be used as a platform for CSRF, allowing the attack to operate within the bounds of the same-origin policy.</p>
-<h2>Remediation</h2>
-<p>Phase: Architecture and Design
-Use a vetted library or framework that does not allow this weakness to occur or provides constructs that make this weakness easier to avoid.
-For example, use anti-CSRF packages such as the OWASP CSRFGuard.</p>
-<p>Phase: Implementation
-Ensure that your application is free of cross-site scripting issues, because most CSRF defenses can be bypassed using attacker-controlled script.</p>
-<p>Phase: Architecture and Design
-Generate a unique nonce for each form, place the nonce into the form, and verify the nonce upon receipt of the form. Be sure that the nonce is not predictable (CWE-330).
-Note that this can be bypassed using XSS.</p>
-<p>Identify especially dangerous operations. When the user performs a dangerous operation, send a separate confirmation request to ensure that the user intended to perform that operation.
-Note that this can be bypassed using XSS.</p>
-<p>Use the ESAPI Session Management control.
-This control includes a component for CSRF.</p>
-<p>Do not use the GET method for any request that triggers a state change.</p>
-<p>Phase: Implementation
-Check the HTTP Referer header to see if the request originated from an expected page. This could break legitimate functionality, because users or proxies may have disabled sending the Referer for privacy reasons.</p>
-<h2>References</h2>
-<ul>
-<li><a href="http://projects.webappsec.org/Cross-Site-Request-Forgery" rel="noopener noreferrer">http://projects.webappsec.org/Cross-Site-Request-Forgery</a></li>
-<li><a href="http://cwe.mitre.org/data/definitions/352.html" rel="noopener noreferrer">http://cwe.mitre.org/data/definitions/352.html</a></li>
-</ul>
-<h2>Hosts</h2>
-<ul>
-<li>10.2.100.1</li>
-</ul>
-<h2>Evidence</h2>
-<h3>http-request</h3>
-<p>Source: zap; Hosts: 10.2.100.1</p>
-<pre><code>Request: http://10.2.100.1/demo/XPathInjection.php
-</code></pre></div>
-<div id="cross-site-request-forgery-6" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/formatstring.php zap-plugin:10014 10.2.100.1"><hr>
-<h1>Cross Site Request Forgery</h1>
-<p><strong>Severity</strong>: Medium</p>
-<p><strong>Source</strong>: zap</p>
-<p><strong>Port</strong>: 80/tcp</p>
-<p><strong>Affected</strong>:</p>
-<ul>
 <li>10.2.100.1 /demo/FormatString.php</li>
-</ul>
-<p><strong>Identifiers</strong>: zap-plugin:10014</p>
-<h2>Description</h2>
-<p>A cross-site request forgery is an attack that involves forcing a victim to send an HTTP request to a target destination without their knowledge or intent in order to perform an action as the victim. The underlying cause is application functionality using predictable URL/form actions in a repeatable way. The nature of the attack is that CSRF exploits the trust that a web site has for a user. By contrast, cross-site scripting (XSS) exploits the trust that a user has for a web site. Like XSS, CSRF attacks are not necessarily cross-site, but they can be. Cross-site request forgery is also known as CSRF, XSRF, one-click attack, session riding, confused deputy, and sea surf.</p>
-<p>CSRF attacks are effective in a number of situations, including:</p>
-<ul>
-<li>The victim has an active session on the target site.</li>
-<li>The victim is authenticated via HTTP auth on the target site.</li>
-<li>The victim is on the same local network as the target site.</li>
-</ul>
-<p>CSRF has primarily been used to perform an action against a target site using the victim's privileges, but recent techniques have been discovered to disclose information by gaining access to the response. The risk of information disclosure is dramatically increased when the target site is vulnerable to XSS, because XSS can be used as a platform for CSRF, allowing the attack to operate within the bounds of the same-origin policy.</p>
-<h2>Remediation</h2>
-<p>Phase: Architecture and Design
-Use a vetted library or framework that does not allow this weakness to occur or provides constructs that make this weakness easier to avoid.
-For example, use anti-CSRF packages such as the OWASP CSRFGuard.</p>
-<p>Phase: Implementation
-Ensure that your application is free of cross-site scripting issues, because most CSRF defenses can be bypassed using attacker-controlled script.</p>
-<p>Phase: Architecture and Design
-Generate a unique nonce for each form, place the nonce into the form, and verify the nonce upon receipt of the form. Be sure that the nonce is not predictable (CWE-330).
-Note that this can be bypassed using XSS.</p>
-<p>Identify especially dangerous operations. When the user performs a dangerous operation, send a separate confirmation request to ensure that the user intended to perform that operation.
-Note that this can be bypassed using XSS.</p>
-<p>Use the ESAPI Session Management control.
-This control includes a component for CSRF.</p>
-<p>Do not use the GET method for any request that triggers a state change.</p>
-<p>Phase: Implementation
-Check the HTTP Referer header to see if the request originated from an expected page. This could break legitimate functionality, because users or proxies may have disabled sending the Referer for privacy reasons.</p>
-<h2>References</h2>
-<ul>
-<li><a href="http://projects.webappsec.org/Cross-Site-Request-Forgery" rel="noopener noreferrer">http://projects.webappsec.org/Cross-Site-Request-Forgery</a></li>
-<li><a href="http://cwe.mitre.org/data/definitions/352.html" rel="noopener noreferrer">http://cwe.mitre.org/data/definitions/352.html</a></li>
-</ul>
-<h2>Hosts</h2>
-<ul>
-<li>10.2.100.1</li>
-</ul>
-<h2>Evidence</h2>
-<h3>http-request</h3>
-<p>Source: zap; Hosts: 10.2.100.1</p>
-<pre><code>Request: http://10.2.100.1/demo/FormatString.php
-</code></pre></div>
-<div id="cross-site-request-forgery-7" class="finding-block" data-severity="Medium" data-title="cross site request forgery 10.2.100.1 /demo/oscommandinjection.php zap-plugin:10014 10.2.100.1"><hr>
-<h1>Cross Site Request Forgery</h1>
-<p><strong>Severity</strong>: Medium</p>
-<p><strong>Source</strong>: zap</p>
-<p><strong>Port</strong>: 80/tcp</p>
-<p><strong>Affected</strong>:</p>
-<ul>
 <li>10.2.100.1 /demo/OSCommandInjection.php</li>
 </ul>
 <p><strong>Identifiers</strong>: zap-plugin:10014</p>
@@ -591,13 +257,41 @@ Check the HTTP Referer header to see if the request originated from an expected 
 <li>10.2.100.1</li>
 </ul>
 <h2>Evidence</h2>
-<h3>http-request</h3>
+<h3>http-request (zap)</h3>
+<p>Source: zap; Hosts: 10.2.100.1</p>
+<pre><code>Request: http://10.2.100.1/demo/XSS-reflected.php
+</code></pre>
+<h3>http-request (zap)</h3>
+<p>Source: zap; Hosts: 10.2.100.1</p>
+<pre><code>Request: http://10.2.100.1/demo/LDAPInjection.php
+</code></pre>
+<h3>http-request (zap)</h3>
+<p>Source: zap; Hosts: 10.2.100.1</p>
+<pre><code>Request: http://10.2.100.1/demo/EvalInjection.php
+</code></pre>
+<h3>http-request (zap)</h3>
+<p>Source: zap; Hosts: 10.2.100.1</p>
+<pre><code>Request: http://10.2.100.1/demo/SQLI.php
+</code></pre>
+<h3>http-request (zap)</h3>
+<p>Source: zap; Hosts: 10.2.100.1</p>
+<pre><code>Request: http://10.2.100.1/demo/XSS-cookie.php
+</code></pre>
+<h3>http-request (zap)</h3>
+<p>Source: zap; Hosts: 10.2.100.1</p>
+<pre><code>Request: http://10.2.100.1/demo/XPathInjection.php
+</code></pre>
+<h3>http-request (zap)</h3>
+<p>Source: zap; Hosts: 10.2.100.1</p>
+<pre><code>Request: http://10.2.100.1/demo/FormatString.php
+</code></pre>
+<h3>http-request (zap)</h3>
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>Request: http://10.2.100.1/demo/OSCommandInjection.php
 </code></pre></div>
 <div id="directory-browsing" class="finding-block" data-severity="Medium" data-title="directory browsing 10.2.100.1 /demo/directoryindexing/ zap-plugin:0 10.2.100.1"><hr>
 <h1>Directory browsing</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>Source</strong>: zap</p>
 <p><strong>Port</strong>: 80/tcp</p>
 <p><strong>Affected</strong>:</p>
@@ -625,7 +319,7 @@ Check the HTTP Referer header to see if the request originated from an expected 
 </code></pre></div>
 <div id="path-traversal" class="finding-block" data-severity="High" data-title="path traversal 10.2.100.1 /demo/pathtraversal.php?action=%5cwindows%5csystem.ini [action parameter] zap-plugin:6 10.2.100.1"><hr>
 <h1>Path Traversal</h1>
-<p><strong>Severity</strong>: High</p>
+<p><strong>Severity</strong>: <span class="sev sev-high">High</span></p>
 <p><strong>Source</strong>: zap</p>
 <p><strong>Port</strong>: 80/tcp</p>
 <p><strong>Affected</strong>:</p>
@@ -672,7 +366,7 @@ Attack: null
 </code></pre></div>
 <div id="sql-injection-fingerprinting" class="finding-block" data-severity="High" data-title="sql injection fingerprinting 10.2.100.1 /demo/sqli2.php [username parameter] zap-plugin:40004 10.2.100.1"><hr>
 <h1>SQL Injection Fingerprinting</h1>
-<p><strong>Severity</strong>: High</p>
+<p><strong>Severity</strong>: <span class="sev sev-high">High</span></p>
 <p><strong>Source</strong>: zap</p>
 <p><strong>Port</strong>: 80/tcp</p>
 <p><strong>Affected</strong>:</p>
@@ -713,7 +407,7 @@ Attack: 1'INJECTED_PARAM
 </code></pre></div>
 <div id="sql-injection" class="finding-block" data-severity="High" data-title="sql injection 10.2.100.1 /demo/sqli2.php [username parameter] zap-plugin:40005 10.2.100.1"><hr>
 <h1>SQL Injection</h1>
-<p><strong>Severity</strong>: High</p>
+<p><strong>Severity</strong>: <span class="sev sev-high">High</span></p>
 <p><strong>Source</strong>: zap</p>
 <p><strong>Port</strong>: 80/tcp</p>
 <p><strong>Affected</strong>:</p>
@@ -753,160 +447,16 @@ Attack: 1%27INJECTED_PARAM'INJECTED_PARAM
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>SQL
 </code></pre></div>
-<div id="cross-site-scripting" class="finding-block" data-severity="High" data-title="cross site scripting 10.2.100.1 /demo/evalinjection2.php [command parameter] zap-plugin:40012 10.2.100.1"><hr>
+<div id="cross-site-scripting" class="finding-block" data-severity="High" data-title="cross site scripting 10.2.100.1 /demo/evalinjection2.php [command parameter] 10.2.100.1 /demo/xss-reflected2.php [username parameter] 10.2.100.1 /demo/xpathinjection2.php [username parameter] 10.2.100.1 /demo/xpathinjection2.php [password parameter] zap-plugin:40012 10.2.100.1"><hr>
 <h1>Cross Site Scripting</h1>
-<p><strong>Severity</strong>: High</p>
+<p><strong>Severity</strong>: <span class="sev sev-high">High</span></p>
 <p><strong>Source</strong>: zap</p>
 <p><strong>Port</strong>: 80/tcp</p>
 <p><strong>Affected</strong>:</p>
 <ul>
 <li>10.2.100.1 /demo/EvalInjection2.php [command parameter]</li>
-</ul>
-<p><strong>Identifiers</strong>: zap-plugin:40012</p>
-<h2>Description</h2>
-<p>Cross-site Scripting (XSS) is an attack technique that involves echoing attacker-supplied code into a user's browser instance. A browser instance can be a standard web browser client, or a browser object embedded in a software product such as the browser within WinAmp, an RSS reader, or an email client. The code itself is usually written in HTML/JavaScript, but may also extend to VBScript, ActiveX, Java, Flash, or any other browser-supported technology.
-When an attacker gets a user's browser to execute his/her code, the code will run within the security context (or zone) of the hosting web site. With this level of privilege, the code has the ability to read, modify and transmit any sensitive data accessible by the browser. A Cross-site Scripted user could have his/her account hijacked (cookie theft), their browser redirected to another location, or possibly shown fraudulent content delivered by the web site they are visiting. Cross-site Scripting attacks essentially compromise the trust relationship between a user and the web site. Applications utilizing browser object instances which load content from the file system may execute code under the local machine zone allowing for system compromise.</p>
-<p>There are three types of Cross-site Scripting attacks: non-persistent, persistent and DOM-based.
-Non-persistent attacks and DOM-based attacks require a user to either visit a specially crafted link laced with malicious code, or visit a malicious web page containing a web form, which when posted to the vulnerable site, will mount the attack. Using a malicious form will oftentimes take place when the vulnerable resource only accepts HTTP POST requests. In such a case, the form can be submitted automatically, without the victim's knowledge (e.g. by using JavaScript). Upon clicking on the malicious link or submitting the malicious form, the XSS payload will get echoed back and will get interpreted by the user's browser and execute. Another technique to send almost arbitrary requests (GET and POST) is by using an embedded client, such as Adobe Flash.
-Persistent attacks occur when the malicious code is submitted to a web site where it's stored for a period of time. Examples of an attacker's favorite targets often include message board posts, web mail messages, and web chat software. The unsuspecting user is not required to interact with any additional site/link (e.g. an attacker site or a malicious link sent via email), just simply view the web page containing the code.</p>
-<h2>Remediation</h2>
-<p>Phase: Architecture and Design
-Use a vetted library or framework that does not allow this weakness to occur or provides constructs that make this weakness easier to avoid.
-Examples of libraries and frameworks that make it easier to generate properly encoded output include Microsoft's Anti-XSS library, the OWASP ESAPI Encoding module, and Apache Wicket.</p>
-<p>Phases: Implementation; Architecture and Design
-Understand the context in which your data will be used and the encoding that will be expected. This is especially important when transmitting data between different components, or when generating outputs that can contain multiple encodings at the same time, such as web pages or multi-part mail messages. Study all expected communication protocols and data representations to determine the required encoding strategies.
-For any data that will be output to another web page, especially any data that was received from external inputs, use the appropriate encoding on all non-alphanumeric characters.
-Consult the XSS Prevention Cheat Sheet for more details on the types of encoding and escaping that are needed.</p>
-<p>Phase: Architecture and Design
-For any security checks that are performed on the client side, ensure that these checks are duplicated on the server side, in order to avoid CWE-602. Attackers can bypass the client-side checks by modifying values after the checks have been performed, or by changing the client to remove the client-side checks entirely. Then, these modified values would be submitted to the server.</p>
-<p>If available, use structured mechanisms that automatically enforce the separation between data and code. These mechanisms may be able to provide the relevant quoting, encoding, and validation automatically, instead of relying on the developer to provide this capability at every point where output is generated.</p>
-<p>Phase: Implementation
-For every web page that is generated, use and specify a character encoding such as ISO-8859-1 or UTF-8. When an encoding is not specified, the web browser may choose a different encoding by guessing which encoding is actually being used by the web page. This can cause the web browser to treat certain sequences as special, opening up the client to subtle XSS attacks. See CWE-116 for more mitigations related to encoding/escaping.</p>
-<p>To help mitigate XSS attacks against the user's session cookie, set the session cookie to be HttpOnly. In browsers that support the HttpOnly feature (such as more recent versions of Internet Explorer and Firefox), this attribute can prevent the user's session cookie from being accessible to malicious client-side scripts that use document.cookie. This is not a complete solution, since HttpOnly is not supported by all browsers. More importantly, XMLHTTPRequest and other powerful browser technologies provide read access to HTTP headers, including the Set-Cookie header in which the HttpOnly flag is set.</p>
-<p>Assume all input is malicious. Use an "accept known good" input validation strategy, i.e., use a whitelist of acceptable inputs that strictly conform to specifications. Reject any input that does not strictly conform to specifications, or transform it into something that does. Do not rely exclusively on looking for malicious or malformed inputs (i.e., do not rely on a blacklist). However, blacklists can be useful for detecting potential attacks or determining which inputs are so malformed that they should be rejected outright.</p>
-<p>When performing input validation, consider all potentially relevant properties, including length, type of input, the full range of acceptable values, missing or extra inputs, syntax, consistency across related fields, and conformance to business rules. As an example of business rule logic, "boat" may be syntactically valid because it only contains alphanumeric characters, but it is not valid if you are expecting colors such as "red" or "blue."</p>
-<p>Ensure that you perform input validation at well-defined interfaces within the application. This will help protect the application even if a component is reused or moved elsewhere.</p>
-<h2>References</h2>
-<ul>
-<li><a href="http://projects.webappsec.org/Cross-Site-Scripting" rel="noopener noreferrer">http://projects.webappsec.org/Cross-Site-Scripting</a></li>
-<li><a href="http://cwe.mitre.org/data/definitions/79.html" rel="noopener noreferrer">http://cwe.mitre.org/data/definitions/79.html</a></li>
-</ul>
-<h2>Hosts</h2>
-<ul>
-<li>10.2.100.1</li>
-</ul>
-<h2>Evidence</h2>
-<h3>http-request</h3>
-<p>Source: zap; Hosts: 10.2.100.1</p>
-<pre><code>Request: http://10.2.100.1/demo/EvalInjection2.php
-Parameter: command
-Attack: &lt;/pre&gt;&lt;script&gt;alert(1);&lt;/script&gt;&lt;pre&gt;
-</code></pre></div>
-<div id="cross-site-scripting-1" class="finding-block" data-severity="High" data-title="cross site scripting 10.2.100.1 /demo/xss-reflected2.php [username parameter] zap-plugin:40012 10.2.100.1"><hr>
-<h1>Cross Site Scripting</h1>
-<p><strong>Severity</strong>: High</p>
-<p><strong>Source</strong>: zap</p>
-<p><strong>Port</strong>: 80/tcp</p>
-<p><strong>Affected</strong>:</p>
-<ul>
 <li>10.2.100.1 /demo/XSS-reflected2.php [username parameter]</li>
-</ul>
-<p><strong>Identifiers</strong>: zap-plugin:40012</p>
-<h2>Description</h2>
-<p>Cross-site Scripting (XSS) is an attack technique that involves echoing attacker-supplied code into a user's browser instance. A browser instance can be a standard web browser client, or a browser object embedded in a software product such as the browser within WinAmp, an RSS reader, or an email client. The code itself is usually written in HTML/JavaScript, but may also extend to VBScript, ActiveX, Java, Flash, or any other browser-supported technology.
-When an attacker gets a user's browser to execute his/her code, the code will run within the security context (or zone) of the hosting web site. With this level of privilege, the code has the ability to read, modify and transmit any sensitive data accessible by the browser. A Cross-site Scripted user could have his/her account hijacked (cookie theft), their browser redirected to another location, or possibly shown fraudulent content delivered by the web site they are visiting. Cross-site Scripting attacks essentially compromise the trust relationship between a user and the web site. Applications utilizing browser object instances which load content from the file system may execute code under the local machine zone allowing for system compromise.</p>
-<p>There are three types of Cross-site Scripting attacks: non-persistent, persistent and DOM-based.
-Non-persistent attacks and DOM-based attacks require a user to either visit a specially crafted link laced with malicious code, or visit a malicious web page containing a web form, which when posted to the vulnerable site, will mount the attack. Using a malicious form will oftentimes take place when the vulnerable resource only accepts HTTP POST requests. In such a case, the form can be submitted automatically, without the victim's knowledge (e.g. by using JavaScript). Upon clicking on the malicious link or submitting the malicious form, the XSS payload will get echoed back and will get interpreted by the user's browser and execute. Another technique to send almost arbitrary requests (GET and POST) is by using an embedded client, such as Adobe Flash.
-Persistent attacks occur when the malicious code is submitted to a web site where it's stored for a period of time. Examples of an attacker's favorite targets often include message board posts, web mail messages, and web chat software. The unsuspecting user is not required to interact with any additional site/link (e.g. an attacker site or a malicious link sent via email), just simply view the web page containing the code.</p>
-<h2>Remediation</h2>
-<p>Phase: Architecture and Design
-Use a vetted library or framework that does not allow this weakness to occur or provides constructs that make this weakness easier to avoid.
-Examples of libraries and frameworks that make it easier to generate properly encoded output include Microsoft's Anti-XSS library, the OWASP ESAPI Encoding module, and Apache Wicket.</p>
-<p>Phases: Implementation; Architecture and Design
-Understand the context in which your data will be used and the encoding that will be expected. This is especially important when transmitting data between different components, or when generating outputs that can contain multiple encodings at the same time, such as web pages or multi-part mail messages. Study all expected communication protocols and data representations to determine the required encoding strategies.
-For any data that will be output to another web page, especially any data that was received from external inputs, use the appropriate encoding on all non-alphanumeric characters.
-Consult the XSS Prevention Cheat Sheet for more details on the types of encoding and escaping that are needed.</p>
-<p>Phase: Architecture and Design
-For any security checks that are performed on the client side, ensure that these checks are duplicated on the server side, in order to avoid CWE-602. Attackers can bypass the client-side checks by modifying values after the checks have been performed, or by changing the client to remove the client-side checks entirely. Then, these modified values would be submitted to the server.</p>
-<p>If available, use structured mechanisms that automatically enforce the separation between data and code. These mechanisms may be able to provide the relevant quoting, encoding, and validation automatically, instead of relying on the developer to provide this capability at every point where output is generated.</p>
-<p>Phase: Implementation
-For every web page that is generated, use and specify a character encoding such as ISO-8859-1 or UTF-8. When an encoding is not specified, the web browser may choose a different encoding by guessing which encoding is actually being used by the web page. This can cause the web browser to treat certain sequences as special, opening up the client to subtle XSS attacks. See CWE-116 for more mitigations related to encoding/escaping.</p>
-<p>To help mitigate XSS attacks against the user's session cookie, set the session cookie to be HttpOnly. In browsers that support the HttpOnly feature (such as more recent versions of Internet Explorer and Firefox), this attribute can prevent the user's session cookie from being accessible to malicious client-side scripts that use document.cookie. This is not a complete solution, since HttpOnly is not supported by all browsers. More importantly, XMLHTTPRequest and other powerful browser technologies provide read access to HTTP headers, including the Set-Cookie header in which the HttpOnly flag is set.</p>
-<p>Assume all input is malicious. Use an "accept known good" input validation strategy, i.e., use a whitelist of acceptable inputs that strictly conform to specifications. Reject any input that does not strictly conform to specifications, or transform it into something that does. Do not rely exclusively on looking for malicious or malformed inputs (i.e., do not rely on a blacklist). However, blacklists can be useful for detecting potential attacks or determining which inputs are so malformed that they should be rejected outright.</p>
-<p>When performing input validation, consider all potentially relevant properties, including length, type of input, the full range of acceptable values, missing or extra inputs, syntax, consistency across related fields, and conformance to business rules. As an example of business rule logic, "boat" may be syntactically valid because it only contains alphanumeric characters, but it is not valid if you are expecting colors such as "red" or "blue."</p>
-<p>Ensure that you perform input validation at well-defined interfaces within the application. This will help protect the application even if a component is reused or moved elsewhere.</p>
-<h2>References</h2>
-<ul>
-<li><a href="http://projects.webappsec.org/Cross-Site-Scripting" rel="noopener noreferrer">http://projects.webappsec.org/Cross-Site-Scripting</a></li>
-<li><a href="http://cwe.mitre.org/data/definitions/79.html" rel="noopener noreferrer">http://cwe.mitre.org/data/definitions/79.html</a></li>
-</ul>
-<h2>Hosts</h2>
-<ul>
-<li>10.2.100.1</li>
-</ul>
-<h2>Evidence</h2>
-<h3>http-request</h3>
-<p>Source: zap; Hosts: 10.2.100.1</p>
-<pre><code>Request: http://10.2.100.1/demo/XSS-reflected2.php
-Parameter: username
-Attack: &lt;script&gt;alert(1);&lt;/script&gt;
-</code></pre></div>
-<div id="cross-site-scripting-2" class="finding-block" data-severity="High" data-title="cross site scripting 10.2.100.1 /demo/xpathinjection2.php [username parameter] zap-plugin:40012 10.2.100.1"><hr>
-<h1>Cross Site Scripting</h1>
-<p><strong>Severity</strong>: High</p>
-<p><strong>Source</strong>: zap</p>
-<p><strong>Port</strong>: 80/tcp</p>
-<p><strong>Affected</strong>:</p>
-<ul>
 <li>10.2.100.1 /demo/XPathInjection2.php [username parameter]</li>
-</ul>
-<p><strong>Identifiers</strong>: zap-plugin:40012</p>
-<h2>Description</h2>
-<p>Cross-site Scripting (XSS) is an attack technique that involves echoing attacker-supplied code into a user's browser instance. A browser instance can be a standard web browser client, or a browser object embedded in a software product such as the browser within WinAmp, an RSS reader, or an email client. The code itself is usually written in HTML/JavaScript, but may also extend to VBScript, ActiveX, Java, Flash, or any other browser-supported technology.
-When an attacker gets a user's browser to execute his/her code, the code will run within the security context (or zone) of the hosting web site. With this level of privilege, the code has the ability to read, modify and transmit any sensitive data accessible by the browser. A Cross-site Scripted user could have his/her account hijacked (cookie theft), their browser redirected to another location, or possibly shown fraudulent content delivered by the web site they are visiting. Cross-site Scripting attacks essentially compromise the trust relationship between a user and the web site. Applications utilizing browser object instances which load content from the file system may execute code under the local machine zone allowing for system compromise.</p>
-<p>There are three types of Cross-site Scripting attacks: non-persistent, persistent and DOM-based.
-Non-persistent attacks and DOM-based attacks require a user to either visit a specially crafted link laced with malicious code, or visit a malicious web page containing a web form, which when posted to the vulnerable site, will mount the attack. Using a malicious form will oftentimes take place when the vulnerable resource only accepts HTTP POST requests. In such a case, the form can be submitted automatically, without the victim's knowledge (e.g. by using JavaScript). Upon clicking on the malicious link or submitting the malicious form, the XSS payload will get echoed back and will get interpreted by the user's browser and execute. Another technique to send almost arbitrary requests (GET and POST) is by using an embedded client, such as Adobe Flash.
-Persistent attacks occur when the malicious code is submitted to a web site where it's stored for a period of time. Examples of an attacker's favorite targets often include message board posts, web mail messages, and web chat software. The unsuspecting user is not required to interact with any additional site/link (e.g. an attacker site or a malicious link sent via email), just simply view the web page containing the code.</p>
-<h2>Remediation</h2>
-<p>Phase: Architecture and Design
-Use a vetted library or framework that does not allow this weakness to occur or provides constructs that make this weakness easier to avoid.
-Examples of libraries and frameworks that make it easier to generate properly encoded output include Microsoft's Anti-XSS library, the OWASP ESAPI Encoding module, and Apache Wicket.</p>
-<p>Phases: Implementation; Architecture and Design
-Understand the context in which your data will be used and the encoding that will be expected. This is especially important when transmitting data between different components, or when generating outputs that can contain multiple encodings at the same time, such as web pages or multi-part mail messages. Study all expected communication protocols and data representations to determine the required encoding strategies.
-For any data that will be output to another web page, especially any data that was received from external inputs, use the appropriate encoding on all non-alphanumeric characters.
-Consult the XSS Prevention Cheat Sheet for more details on the types of encoding and escaping that are needed.</p>
-<p>Phase: Architecture and Design
-For any security checks that are performed on the client side, ensure that these checks are duplicated on the server side, in order to avoid CWE-602. Attackers can bypass the client-side checks by modifying values after the checks have been performed, or by changing the client to remove the client-side checks entirely. Then, these modified values would be submitted to the server.</p>
-<p>If available, use structured mechanisms that automatically enforce the separation between data and code. These mechanisms may be able to provide the relevant quoting, encoding, and validation automatically, instead of relying on the developer to provide this capability at every point where output is generated.</p>
-<p>Phase: Implementation
-For every web page that is generated, use and specify a character encoding such as ISO-8859-1 or UTF-8. When an encoding is not specified, the web browser may choose a different encoding by guessing which encoding is actually being used by the web page. This can cause the web browser to treat certain sequences as special, opening up the client to subtle XSS attacks. See CWE-116 for more mitigations related to encoding/escaping.</p>
-<p>To help mitigate XSS attacks against the user's session cookie, set the session cookie to be HttpOnly. In browsers that support the HttpOnly feature (such as more recent versions of Internet Explorer and Firefox), this attribute can prevent the user's session cookie from being accessible to malicious client-side scripts that use document.cookie. This is not a complete solution, since HttpOnly is not supported by all browsers. More importantly, XMLHTTPRequest and other powerful browser technologies provide read access to HTTP headers, including the Set-Cookie header in which the HttpOnly flag is set.</p>
-<p>Assume all input is malicious. Use an "accept known good" input validation strategy, i.e., use a whitelist of acceptable inputs that strictly conform to specifications. Reject any input that does not strictly conform to specifications, or transform it into something that does. Do not rely exclusively on looking for malicious or malformed inputs (i.e., do not rely on a blacklist). However, blacklists can be useful for detecting potential attacks or determining which inputs are so malformed that they should be rejected outright.</p>
-<p>When performing input validation, consider all potentially relevant properties, including length, type of input, the full range of acceptable values, missing or extra inputs, syntax, consistency across related fields, and conformance to business rules. As an example of business rule logic, "boat" may be syntactically valid because it only contains alphanumeric characters, but it is not valid if you are expecting colors such as "red" or "blue."</p>
-<p>Ensure that you perform input validation at well-defined interfaces within the application. This will help protect the application even if a component is reused or moved elsewhere.</p>
-<h2>References</h2>
-<ul>
-<li><a href="http://projects.webappsec.org/Cross-Site-Scripting" rel="noopener noreferrer">http://projects.webappsec.org/Cross-Site-Scripting</a></li>
-<li><a href="http://cwe.mitre.org/data/definitions/79.html" rel="noopener noreferrer">http://cwe.mitre.org/data/definitions/79.html</a></li>
-</ul>
-<h2>Hosts</h2>
-<ul>
-<li>10.2.100.1</li>
-</ul>
-<h2>Evidence</h2>
-<h3>http-request</h3>
-<p>Source: zap; Hosts: 10.2.100.1</p>
-<pre><code>Request: http://10.2.100.1/demo/XPathInjection2.php
-Parameter: username
-Attack: '"&lt;script&gt;alert(1);&lt;/script&gt;
-</code></pre></div>
-<div id="cross-site-scripting-3" class="finding-block" data-severity="High" data-title="cross site scripting 10.2.100.1 /demo/xpathinjection2.php [password parameter] zap-plugin:40012 10.2.100.1"><hr>
-<h1>Cross Site Scripting</h1>
-<p><strong>Severity</strong>: High</p>
-<p><strong>Source</strong>: zap</p>
-<p><strong>Port</strong>: 80/tcp</p>
-<p><strong>Affected</strong>:</p>
-<ul>
 <li>10.2.100.1 /demo/XPathInjection2.php [password parameter]</li>
 </ul>
 <p><strong>Identifiers</strong>: zap-plugin:40012</p>
@@ -943,16 +493,39 @@ For every web page that is generated, use and specify a character encoding such 
 <li>10.2.100.1</li>
 </ul>
 <h2>Evidence</h2>
-<h3>http-request</h3>
+<h3>http-request (zap)</h3>
+<p>Source: zap; Hosts: 10.2.100.1</p>
+<pre><code>Request: http://10.2.100.1/demo/EvalInjection2.php
+Parameter: command
+Attack: &lt;/pre&gt;&lt;script&gt;alert(1);&lt;/script&gt;&lt;pre&gt;
+</code></pre>
+<h3>http-request (zap)</h3>
+<p>Source: zap; Hosts: 10.2.100.1</p>
+<pre><code>Request: http://10.2.100.1/demo/XSS-reflected2.php
+Parameter: username
+Attack: &lt;script&gt;alert(1);&lt;/script&gt;
+</code></pre>
+<h3>http-request (zap)</h3>
+<p>Source: zap; Hosts: 10.2.100.1</p>
+<pre><code>Request: http://10.2.100.1/demo/XPathInjection2.php
+Parameter: username
+Attack: '"&lt;script&gt;alert(1);&lt;/script&gt;
+</code></pre>
+<h3>http-request (zap)</h3>
 <p>Source: zap; Hosts: 10.2.100.1</p>
 <pre><code>Request: http://10.2.100.1/demo/XPathInjection2.php
 Parameter: password
 Attack: '"&lt;script&gt;alert(1);&lt;/script&gt;
 </code></pre></div>
-<div id="jwt-token" class="finding-block" data-severity="Medium" data-title="jwt token trivy-rule:jwt-token local (filesystem)"><hr>
+<div id="jwt-token" class="finding-block" data-severity="Medium" data-title="jwt token local frontend/src/app/app.guard.spec.ts (line 40 to line 40) local frontend/src/app/last-login-ip/last-login-ip.component.spec.ts (line 50 to line 50) trivy-rule:jwt-token local (filesystem)"><hr>
 <h1>JWT token</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local frontend/src/app/app.guard.spec.ts (line 40 to line 40)</li>
+<li>local frontend/src/app/last-login-ip/last-login-ip.component.spec.ts (line 50 to line 50)</li>
+</ul>
 <p><strong>Identifiers</strong>: trivy-rule:jwt-token</p>
 <h2>Description</h2>
 <p>Secret detected: jwt-token</p>
@@ -961,38 +534,30 @@ Attack: '"&lt;script&gt;alert(1);&lt;/script&gt;
 <li>local (filesystem)</li>
 </ul>
 <h2>Evidence</h2>
-<h3>target</h3>
+<h3>target (trivy)</h3>
 <p>Source: trivy; Hosts: local (filesystem)</p>
 <pre><code>frontend/src/app/app.guard.spec.ts
 </code></pre>
-<h3>match</h3>
+<h3>match (trivy)</h3>
 <p>Source: trivy; Hosts: local (filesystem)</p>
 <pre><code>Match: ocalStorage.setItem('token', '***********************************************************************************************************************************************************')
-</code></pre></div>
-<div id="jwt-token-1" class="finding-block" data-severity="Medium" data-title="jwt token trivy-rule:jwt-token local (filesystem)"><hr>
-<h1>JWT token</h1>
-<p><strong>Severity</strong>: Medium</p>
-<p><strong>Source</strong>: trivy</p>
-<p><strong>Identifiers</strong>: trivy-rule:jwt-token</p>
-<h2>Description</h2>
-<p>Secret detected: jwt-token</p>
-<h2>Hosts</h2>
-<ul>
-<li>local (filesystem)</li>
-</ul>
-<h2>Evidence</h2>
-<h3>target</h3>
+</code></pre>
+<h3>target (trivy)</h3>
 <p>Source: trivy; Hosts: local (filesystem)</p>
 <pre><code>frontend/src/app/last-login-ip/last-login-ip.component.spec.ts
 </code></pre>
-<h3>match</h3>
+<h3>match (trivy)</h3>
 <p>Source: trivy; Hosts: local (filesystem)</p>
 <pre><code>Match: ocalStorage.setItem('token', '*******************************************************************************************************************************')
 </code></pre></div>
-<div id="asymmetric-private-key" class="finding-block" data-severity="High" data-title="asymmetric private key trivy-rule:private-key local (filesystem)"><hr>
+<div id="asymmetric-private-key" class="finding-block" data-severity="High" data-title="asymmetric private key local lib/insecurity.ts (line 23 to line 23) trivy-rule:private-key local (filesystem)"><hr>
 <h1>Asymmetric Private Key</h1>
-<p><strong>Severity</strong>: High</p>
+<p><strong>Severity</strong>: <span class="sev sev-high">High</span></p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local lib/insecurity.ts (line 23 to line 23)</li>
+</ul>
 <p><strong>Identifiers</strong>: trivy-rule:private-key</p>
 <h2>Description</h2>
 <p>Secret detected: private-key</p>
@@ -1009,11 +574,15 @@ Attack: '"&lt;script&gt;alert(1);&lt;/script&gt;
 <p>Source: trivy; Hosts: local (filesystem)</p>
 <pre><code>Match: ----BEGIN RSA PRIVATE KEY-----****************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************************-----END RSA PRIVATE
 </code></pre></div>
-<div id="intermittent-http-policy-bypass" class="finding-block" data-severity="High" data-title="intermittent http policy bypass cve-2024-28248 cwe-693 local (filesystem)"><hr>
+<div id="intermittent-http-policy-bypass" class="finding-block" data-severity="High" data-title="intermittent http policy bypass local go.mod cve-2024-28248 cwe-693 local (filesystem)"><hr>
 <h1>Intermittent HTTP policy bypass</h1>
-<p><strong>Severity</strong>: High</p>
+<p><strong>Severity</strong>: <span class="sev sev-high">High</span></p>
 <p><strong>CVSS Score</strong>: 7.2 (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-28248, CWE-693</p>
 <h2>Description</h2>
 <p>Cilium is a networking, observability, and security solution with an eBPF-based dataplane. Starting in version 1.13.9 and prior to versions 1.13.13, 1.14.8, and 1.15.2, Cilium's HTTP policies are not consistently applied to all traffic in the scope of the policies, leading to HTTP traffic being incorrectly and intermittently forwarded when it should be dropped. This issue has been patched in Cilium 1.15.2, 1.14.8, and 1.13.13. There are no known workarounds for this issue.</p>
@@ -1044,11 +613,15 @@ Attack: '"&lt;script&gt;alert(1);&lt;/script&gt;
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="cilium-has-insecure-ipsec-transport-encryption" class="finding-block" data-severity="High" data-title="cilium has insecure ipsec transport encryption cve-2024-28860 cwe-326 local (filesystem)"><hr>
+<div id="cilium-has-insecure-ipsec-transport-encryption" class="finding-block" data-severity="High" data-title="cilium has insecure ipsec transport encryption local go.mod cve-2024-28860 cwe-326 local (filesystem)"><hr>
 <h1>Cilium has insecure IPsec transport encryption</h1>
-<p><strong>Severity</strong>: High</p>
+<p><strong>Severity</strong>: <span class="sev sev-high">High</span></p>
 <p><strong>CVSS Score</strong>: 8.0 (CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:N)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-28860, CWE-326</p>
 <h2>Description</h2>
 <p>Cilium is a networking, observability, and security solution with an eBPF-based dataplane. Users of IPsec transparent encryption in Cilium may be vulnerable to cryptographic attacks that render the transparent encryption ineffective. In particular, Cilium is vulnerable to chosen plaintext, key recovery, replay attacks by a man-in-the-middle attacker. These attacks are possible due to an ESP sequence number collision when multiple nodes are configured with the same key. Fixed versions of Cilium use unique keys for each IPsec tunnel established between nodes, resolving all of the above attacks. This vulnerability is fixed in 1.13.13, 1.14.9, and 1.15.3.</p>
@@ -1080,11 +653,15 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="cilium-leaks-sensitive-information-in-cilium-bugtool" class="finding-block" data-severity="High" data-title="cilium leaks sensitive information in cilium-bugtool cve-2024-37307 cwe-200 local (filesystem)"><hr>
+<div id="cilium-leaks-sensitive-information-in-cilium-bugtool" class="finding-block" data-severity="High" data-title="cilium leaks sensitive information in cilium-bugtool local go.mod cve-2024-37307 cwe-200 local (filesystem)"><hr>
 <h1>Cilium leaks sensitive information in cilium-bugtool</h1>
-<p><strong>Severity</strong>: High</p>
+<p><strong>Severity</strong>: <span class="sev sev-high">High</span></p>
 <p><strong>CVSS Score</strong>: 7.9 (CVSS:3.1/AV:L/AC:L/PR:H/UI:N/S:C/C:H/I:H/A:N)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-37307, CWE-200</p>
 <h2>Description</h2>
 <p>Cilium is a networking, observability, and security solution with an eBPF-based dataplane. Starting in version 1.13.0 and prior to versions 1.13.7, 1.14.12, and 1.15.6, the output of <code>cilium-bugtool</code> can contain sensitive data when the tool is run (with the <code>--envoy-dump</code> flag set) against Cilium deployments with the Envoy proxy enabled. Users of the TLS inspection, Ingress with TLS termination, Gateway API with TLS termination, and Kafka network policies with API key filtering features are affected. The sensitive data includes the CA certificate, certificate chain, and private key used by Cilium HTTP Network Policies, and when using Ingress/Gateway API and the API keys used in Kafka-related network policy. <code>cilium-bugtool</code> is a debugging tool that is typically invoked manually and does not run during the normal operation of a Cilium cluster. This issue has been patched in Cilium v1.15.6, v1.14.12, and v1.13.17. There is no workaround to this issue.</p>
@@ -1118,11 +695,15 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="unencrypted-ingress-health-traffic-when-using-wireguard-transparent-encryption" class="finding-block" data-severity="Medium" data-title="unencrypted ingress/health traffic when using wireguard transparent encryption cve-2024-25630 cwe-311 local (filesystem)"><hr>
+<div id="unencrypted-ingress-health-traffic-when-using-wireguard-transparent-encryption" class="finding-block" data-severity="Medium" data-title="unencrypted ingress/health traffic when using wireguard transparent encryption local go.mod cve-2024-25630 cwe-311 local (filesystem)"><hr>
 <h1>Unencrypted ingress/health traffic when using Wireguard transparent encryption</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 6.1 (CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:C/C:H/I:N/A:N)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-25630, CWE-311</p>
 <h2>Description</h2>
 <p>Cilium is a networking, observability, and security solution with an eBPF-based dataplane. For Cilium users who are using CRDs to store Cilium state (the default configuration) and Wireguard transparent encryption, traffic to/from the Ingress and health endpoints is not encrypted. This issue affects Cilium v1.14 before v1.14.7 and has been patched in Cilium v1.14.7. There is no workaround to this issue.</p>
@@ -1151,11 +732,15 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="unencrypted-traffic-between-pods-when-using-wireguard-and-an-external-kvstore" class="finding-block" data-severity="Medium" data-title="unencrypted traffic between pods when using wireguard and an external kvstore cve-2024-25631 cwe-311 local (filesystem)"><hr>
+<div id="unencrypted-traffic-between-pods-when-using-wireguard-and-an-external-kvstore" class="finding-block" data-severity="Medium" data-title="unencrypted traffic between pods when using wireguard and an external kvstore local go.mod cve-2024-25631 cwe-311 local (filesystem)"><hr>
 <h1>Unencrypted traffic between pods when using Wireguard and an external kvstore</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 6.1 (CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:C/C:H/I:N/A:N)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-25631, CWE-311</p>
 <h2>Description</h2>
 <p>Cilium is a networking, observability, and security solution with an eBPF-based dataplane. For Cilium users who have enabled an external kvstore and Wireguard transparent encryption, traffic between pods in the affected cluster is not encrypted. This issue affects Cilium v1.14 before v1.14.7 and has been patched in Cilium v1.14.7. There is no workaround to this issue.</p>
@@ -1185,11 +770,15 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="unencrypted-traffic-between-nodes-when-using-ipsec-and-l7-policies" class="finding-block" data-severity="Medium" data-title="unencrypted traffic between nodes when using ipsec and l7 policies cve-2024-28249 cwe-311 local (filesystem)"><hr>
+<div id="unencrypted-traffic-between-nodes-when-using-ipsec-and-l7-policies" class="finding-block" data-severity="Medium" data-title="unencrypted traffic between nodes when using ipsec and l7 policies local go.mod cve-2024-28249 cwe-311 local (filesystem)"><hr>
 <h1>Unencrypted traffic between nodes when using IPsec and L7 policies</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 6.1 (CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:C/C:H/I:N/A:N)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-28249, CWE-311</p>
 <h2>Description</h2>
 <p>Cilium is a networking, observability, and security solution with an eBPF-based dataplane. Prior to versions 1.13.13, 1.14.8, and 1.15.2, in Cilium clusters with IPsec enabled and traffic matching Layer 7 policies, IPsec-eligible traffic between a node's Envoy proxy and pods on other nodes is sent unencrypted and IPsec-eligible traffic between a node's DNS proxy and pods on other nodes is sent unencrypted. This issue has been resolved in Cilium 1.15.2, 1.14.8, and 1.13.13. There is no known workaround for this issue.</p>
@@ -1219,11 +808,15 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="unencrypted-traffic-between-nodes-when-using-wireguard-and-l7-policies" class="finding-block" data-severity="Medium" data-title="unencrypted traffic between nodes when using wireguard and l7 policies cve-2024-28250 cwe-311 local (filesystem)"><hr>
+<div id="unencrypted-traffic-between-nodes-when-using-wireguard-and-l7-policies" class="finding-block" data-severity="Medium" data-title="unencrypted traffic between nodes when using wireguard and l7 policies local go.mod cve-2024-28250 cwe-311 local (filesystem)"><hr>
 <h1>Unencrypted traffic between nodes when using WireGuard and L7 policies</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 6.1 (CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:C/C:H/I:N/A:N)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-28250, CWE-311</p>
 <h2>Description</h2>
 <p>Cilium is a networking, observability, and security solution with an eBPF-based dataplane. Starting in version 1.14.0 and prior to versions 1.14.8 and 1.15.2, In Cilium clusters with WireGuard enabled and traffic matching Layer 7 policies Wireguard-eligible traffic that is sent between a node's Envoy proxy and pods on other nodes is sent unencrypted and Wireguard-eligible traffic that is sent between a node's DNS proxy and pods on other nodes is sent unencrypted. This issue has been resolved in Cilium 1.14.8 and 1.15.2 in in native routing mode (<code>routingMode=native</code>) and in Cilium 1.14.4 in tunneling mode (<code>routingMode=tunnel</code>). Not that in tunneling mode, <code>encryption.wireguard.encapsulate</code> must be set to <code>true</code>. There is no known workaround for this issue.</p>
@@ -1253,11 +846,15 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="policy-bypass-for-host-firewall-policy-due-to-race-condition-in-cilium-agent" class="finding-block" data-severity="Medium" data-title="policy bypass for host firewall policy due to race condition in cilium agent cve-2024-42488 cwe-362 local (filesystem)"><hr>
+<div id="policy-bypass-for-host-firewall-policy-due-to-race-condition-in-cilium-agent" class="finding-block" data-severity="Medium" data-title="policy bypass for host firewall policy due to race condition in cilium agent local go.mod cve-2024-42488 cwe-362 local (filesystem)"><hr>
 <h1>Policy bypass for Host Firewall policy due to race condition in Cilium agent</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 6.8 (CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:N/A:N)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-42488, CWE-362</p>
 <h2>Description</h2>
 <p>Cilium is a networking, observability, and security solution with an eBPF-based dataplane. Prior to versions 1.14.14 and 1.15.8, a race condition in the Cilium agent can cause the agent to ignore labels that should be applied to a node. This could in turn cause CiliumClusterwideNetworkPolicies intended for nodes with the ignored label to not apply, leading to policy bypass. This issue has been patched in Cilium v1.14.14 and v1.15.8 As the underlying issue depends on a race condition, users unable to upgrade can restart the Cilium agent on affected nodes until the affected policies are confirmed to be working as expected.</p>
@@ -1288,11 +885,15 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="cilium-s-cidr-deny-policies-may-not-take-effect-when-a-more-narrow-cidr-allow-is-present" class="finding-block" data-severity="Medium" data-title="cilium&#x27;s cidr deny policies may not take effect when a more narrow cidr allow is present cve-2024-47825 cwe-276 local (filesystem)"><hr>
+<div id="cilium-s-cidr-deny-policies-may-not-take-effect-when-a-more-narrow-cidr-allow-is-present" class="finding-block" data-severity="Medium" data-title="cilium&#x27;s cidr deny policies may not take effect when a more narrow cidr allow is present local go.mod cve-2024-47825 cwe-276 local (filesystem)"><hr>
 <h1>Cilium's CIDR deny policies may not take effect when a more narrow CIDR allow is present</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 4.0 (CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:N/A:N)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-47825, CWE-276</p>
 <h2>Description</h2>
 <p>Cilium is a networking, observability, and security solution with an eBPF-based dataplane. Starting in version 1.14.0 and prior to versions 1.14.16 and 1.15.10, a policy rule denying a prefix that is broader than <code>/32</code> may be ignored if there is a policy rule referencing a more narrow prefix (<code>CIDRSet</code> or <code>toFQDN</code>) and this narrower policy rule specifies either <code>enableDefaultDeny: false</code> or <code>- toEntities: all</code>. Note that a rule specifying <code>toEntities: world</code> or <code>toEntities: 0.0.0.0/0</code> is insufficient, it must be to entity <code>all</code>.This issue has been patched in Cilium v1.14.16 and v1.15.10. As this issue only affects policies using <code>enableDefaultDeny: false</code> or that set <code>toEntities</code> to <code>all</code>, some workarounds are available. For users with policies using <code>enableDefaultDeny: false</code>, remove this configuration option and explicitly define any allow rules required. For users with egress policies that explicitly specify <code>toEntities: all</code>, use <code>toEntities: world</code>.</p>
@@ -1321,11 +922,15 @@ Installed: 1.14.5
 <pre><code>Package: github.com/cilium/cilium
 Installed: 1.14.5
 </code></pre></div>
-<div id="moby-authz-zero-length-regression" class="finding-block" data-severity="Critical" data-title="moby: authz zero length regression cve-2024-41110 cwe-187 cwe-444 cwe-863 local (filesystem)"><hr>
+<div id="moby-authz-zero-length-regression" class="finding-block" data-severity="Critical" data-title="moby: authz zero length regression local go.mod cve-2024-41110 cwe-187 cwe-444 cwe-863 local (filesystem)"><hr>
 <h1>moby: Authz zero length regression</h1>
-<p><strong>Severity</strong>: Critical</p>
+<p><strong>Severity</strong>: <span class="sev sev-critical">Critical</span></p>
 <p><strong>CVSS Score</strong>: 10.0 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-41110, CWE-187, CWE-444, CWE-863</p>
 <h2>Description</h2>
 <p>Moby is an open-source project created by Docker for software containerization. A security vulnerability has been detected in certain versions of Docker Engine, which could allow an attacker to bypass authorization plugins (AuthZ) under specific circumstances. The base likelihood of this being exploited is low.</p>
@@ -1369,16 +974,21 @@ Installed: 1.14.5
 <pre><code>Package: github.com/docker/docker
 Installed: 25.0.5+incompatible
 </code></pre></div>
-<div id="jose-go-improper-handling-of-highly-compressed-data" class="finding-block" data-severity="Medium" data-title="jose-go: improper handling of highly compressed data cve-2024-28180 cwe-409 local (filesystem)"><hr>
+<div id="jose-go-improper-handling-of-highly-compressed-data" class="finding-block" data-severity="Medium" data-title="jose-go: improper handling of highly compressed data local go.mod cve-2024-28180 cwe-409 local (filesystem)"><hr>
 <h1>jose-go: improper handling of highly compressed data</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-28180, CWE-409</p>
 <h2>Description</h2>
 <p>Package jose aims to provide an implementation of the Javascript Object Signing and Encryption set of standards. An attacker could send a JWE containing compressed data that used large amounts of memory and CPU when decompressed by Decrypt or DecryptMulti. Those functions now return an error if the decompressed data would exceed 250kB or 10x the compressed size (whichever is larger). This vulnerability has been patched in versions 4.0.1, 3.0.3 and 2.6.3.</p>
 <h2>Remediation</h2>
-<p>Update github.com/go-jose/go-jose/v3 from 3.0.1 to 3.0.3.</p>
+<p>Update github.com/go-jose/go-jose/v3 from 3.0.1 to 3.0.3.
+Update gopkg.in/go-jose/go-jose.v2 from 2.6.1 to 2.6.3.</p>
 <h2>References</h2>
 <ul>
 <li><a href="https://avd.aquasec.com/nvd/cve-2024-28180" rel="noopener noreferrer">https://avd.aquasec.com/nvd/cve-2024-28180</a></li>
@@ -1425,12 +1035,12 @@ Installed: 25.0.5+incompatible
 </ul>
 <h2>Reported by</h2>
 <h3>trivy</h3>
-<p><strong>Severity</strong>: Medium, <strong>CVSS Score</strong>: 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L)</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span>, <strong>CVSS Score</strong>: 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L), <strong>Hosts</strong>: local (filesystem)</p>
 <p>Package jose aims to provide an implementation of the Javascript Object Signing and Encryption set of standards. An attacker could send a JWE containing compressed data that used large amounts of memory and CPU when decompressed by Decrypt or DecryptMulti. Those functions now return an error if the decompressed data would exceed 250kB or 10x the compressed size (whichever is larger). This vulnerability has been patched in versions 4.0.1, 3.0.3 and 2.6.3.</p>
 <p><strong>Remediation</strong>:</p>
 <p>Update github.com/go-jose/go-jose/v3 from 3.0.1 to 3.0.3.</p>
 <h3>trivy</h3>
-<p><strong>Severity</strong>: Medium, <strong>CVSS Score</strong>: 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L)</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span>, <strong>CVSS Score</strong>: 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L), <strong>Hosts</strong>: local (filesystem)</p>
 <p>Package jose aims to provide an implementation of the Javascript Object Signing and Encryption set of standards. An attacker could send a JWE containing compressed data that used large amounts of memory and CPU when decompressed by Decrypt or DecryptMulti. Those functions now return an error if the decompressed data would exceed 250kB or 10x the compressed size (whichever is larger). This vulnerability has been patched in versions 4.0.1, 3.0.3 and 2.6.3.</p>
 <p><strong>Remediation</strong>:</p>
 <p>Update gopkg.in/go-jose/go-jose.v2 from 2.6.1 to 2.6.3.</p>
@@ -1464,11 +1074,15 @@ Installed: 3.0.1
 <pre><code>Package: gopkg.in/go-jose/go-jose.v2
 Installed: 2.6.1
 </code></pre></div>
-<div id="go-retryablehttp-url-might-write-sensitive-information-to-log-file" class="finding-block" data-severity="Medium" data-title="go-retryablehttp: url might write sensitive information to log file cve-2024-6104 cwe-532 local (filesystem)"><hr>
+<div id="go-retryablehttp-url-might-write-sensitive-information-to-log-file" class="finding-block" data-severity="Medium" data-title="go-retryablehttp: url might write sensitive information to log file local go.mod cve-2024-6104 cwe-532 local (filesystem)"><hr>
 <h1>go-retryablehttp: url might write sensitive information to log file</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 5.5 (CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-6104, CWE-532</p>
 <h2>Description</h2>
 <p>go-retryablehttp prior to 0.7.7 did not sanitize urls when writing them to its log file. This could lead to go-retryablehttp writing sensitive HTTP basic auth credentials to its log file. This vulnerability, CVE-2024-6104, was fixed in go-retryablehttp 0.7.7.</p>
@@ -1509,11 +1123,15 @@ Installed: 2.6.1
 <pre><code>Package: github.com/hashicorp/go-retryablehttp
 Installed: 0.7.5
 </code></pre></div>
-<div id="attacker-can-cause-kyverno-user-to-unintentionally-consume-insecure-image" class="finding-block" data-severity="High" data-title="attacker can cause kyverno user to unintentionally consume insecure image cve-2023-47630 cwe-345 local (filesystem)"><hr>
+<div id="attacker-can-cause-kyverno-user-to-unintentionally-consume-insecure-image" class="finding-block" data-severity="High" data-title="attacker can cause kyverno user to unintentionally consume insecure image local go.mod cve-2023-47630 cwe-345 local (filesystem)"><hr>
 <h1>Attacker can cause Kyverno user to unintentionally consume insecure image</h1>
-<p><strong>Severity</strong>: High</p>
+<p><strong>Severity</strong>: <span class="sev sev-high">High</span></p>
 <p><strong>CVSS Score</strong>: 7.1 (CVSS:3.1/AV:N/AC:H/PR:L/UI:R/S:U/C:H/I:H/A:H)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2023-47630, CWE-345</p>
 <h2>Description</h2>
 <p>Kyverno is a policy engine designed for Kubernetes. An issue was found in Kyverno that allowed an attacker to control the digest of images used by Kyverno users. The issue would require the attacker to compromise the registry that the Kyverno users fetch their images from. The attacker could then return an vulnerable image to the the user and leverage that to further escalate their position. As such, the attacker would need to know which images the Kyverno user consumes and know of one of multiple exploitable vulnerabilities in previous digests of the images. Alternatively, if the attacker has compromised the registry, they could craft a malicious image with a different digest with intentionally placed vulnerabilities and deliver the image to the user.  Users pulling their images by digests and from trusted registries are not impacted by this vulnerability. There is no evidence of this being exploited in the wild. The issue has been patched in 1.10.5. All users are advised to upgrade. There are no known workarounds for this vulnerability.</p>
@@ -1541,11 +1159,15 @@ Installed: 0.7.5
 <pre><code>Package: github.com/kyverno/kyverno
 Installed: 1.9.2
 </code></pre></div>
-<div id="kyverno-s-policyexception-objects-can-be-created-in-any-namespace-by-default" class="finding-block" data-severity="High" data-title="kyverno&#x27;s policyexception objects can be created in any namespace by default cve-2024-48921 cwe-863 cwe-285 local (filesystem)"><hr>
+<div id="kyverno-s-policyexception-objects-can-be-created-in-any-namespace-by-default" class="finding-block" data-severity="High" data-title="kyverno&#x27;s policyexception objects can be created in any namespace by default local go.mod cve-2024-48921 cwe-863 cwe-285 local (filesystem)"><hr>
 <h1>Kyverno's PolicyException objects can be created in any namespace by default</h1>
-<p><strong>Severity</strong>: High</p>
+<p><strong>Severity</strong>: <span class="sev sev-high">High</span></p>
 <p><strong>CVSS Score</strong>: 2.7 (CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:N/I:L/A:N)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-48921, CWE-863, CWE-285</p>
 <h2>Description</h2>
 <p>Kyverno is a policy engine designed for Kubernetes. A kyverno ClusterPolicy, ie. "disallow-privileged-containers," can be overridden by the creation of a PolicyException in a random namespace. By design, PolicyExceptions are consumed from any namespace. Administrators may not recognize that this allows users with privileges to non-kyverno namespaces to create exceptions. This vulnerability is fixed in 1.13.0.</p>
@@ -1572,11 +1194,15 @@ Installed: 1.9.2
 <pre><code>Package: github.com/kyverno/kyverno
 Installed: 1.9.2
 </code></pre></div>
-<div id="kyverno-seccomp-control-can-be-circumvented" class="finding-block" data-severity="Medium" data-title="kyverno seccomp control can be circumvented cve-2023-33191 cwe-284 local (filesystem)"><hr>
+<div id="kyverno-seccomp-control-can-be-circumvented" class="finding-block" data-severity="Medium" data-title="kyverno seccomp control can be circumvented local go.mod cve-2023-33191 cwe-284 local (filesystem)"><hr>
 <h1>kyverno seccomp control can be circumvented</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 8.8 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2023-33191, CWE-284</p>
 <h2>Description</h2>
 <p>Kyverno is a policy engine designed for Kubernetes. Kyverno seccomp control can be circumvented. Users of the podSecurity <code>validate.podSecurity</code> subrule in Kyverno 1.9.2 and 1.9.3 are vulnerable. This issue was patched in version 1.9.4.</p>
@@ -1605,11 +1231,15 @@ Installed: 1.9.2
 <pre><code>Package: github.com/kyverno/kyverno
 Installed: 1.9.2
 </code></pre></div>
-<div id="kyverno-resource-with-a-deletiontimestamp-may-allow-policy-circumvention" class="finding-block" data-severity="Medium" data-title="kyverno resource with a deletiontimestamp may allow policy circumvention cve-2023-34091 cwe-285 local (filesystem)"><hr>
+<div id="kyverno-resource-with-a-deletiontimestamp-may-allow-policy-circumvention" class="finding-block" data-severity="Medium" data-title="kyverno resource with a deletiontimestamp may allow policy circumvention local go.mod cve-2023-34091 cwe-285 local (filesystem)"><hr>
 <h1>Kyverno resource with a deletionTimestamp may allow policy circumvention</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2023-34091, CWE-285</p>
 <h2>Description</h2>
 <p>Kyverno is a policy engine designed for Kubernetes. In versions of Kyverno prior to 1.10.0, resources which have the <code>deletionTimestamp</code> field defined can bypass validate, generate, or mutate-existing policies, even in cases where the <code>validationFailureAction</code> field is set to <code>Enforce</code>. This situation occurs as resources pending deletion were being consciously exempted by Kyverno, as a way to reduce processing load as policies are typically not applied to objects which are being deleted. However, this could potentially result in allowing a malicious user to leverage the Kubernetes finalizers feature by setting a finalizer which causes the Kubernetes API server to set the <code>deletionTimestamp</code> and then not completing the delete operation as a way to explicitly to bypass a Kyverno policy. Note that this is not applicable to Kubernetes Pods but, as an example, a Kubernetes Service resource can be manipulated using an indefinite finalizer to bypass policies. This is resolved in Kyverno 1.10.0. There is no known workaround.</p>
@@ -1637,10 +1267,14 @@ Installed: 1.9.2
 <pre><code>Package: github.com/kyverno/kyverno
 Installed: 1.9.2
 </code></pre></div>
-<div id="kyverno-vulnerable-due-to-usage-of-insecure-cipher" class="finding-block" data-severity="Medium" data-title="kyverno vulnerable due to usage of insecure cipher ghsa-hgv6-w7r3-w4qw local (filesystem)"><hr>
+<div id="kyverno-vulnerable-due-to-usage-of-insecure-cipher" class="finding-block" data-severity="Medium" data-title="kyverno vulnerable due to usage of insecure cipher local go.mod ghsa-hgv6-w7r3-w4qw local (filesystem)"><hr>
 <h1>Kyverno vulnerable due to usage of insecure cipher</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: GHSA-hgv6-w7r3-w4qw</p>
 <h2>Description</h2>
 <p>### Summary
@@ -1712,11 +1346,15 @@ Nmap done: 1 IP address (1 host up) scanned in 12.72 seconds
 <pre><code>Package: github.com/kyverno/kyverno
 Installed: 1.9.2
 </code></pre></div>
-<div id="mholt-archiver-path-traversal-vulnerability" class="finding-block" data-severity="Medium" data-title="mholt/archiver: path traversal vulnerability cve-2024-0406 cwe-22 local (filesystem)"><hr>
+<div id="mholt-archiver-path-traversal-vulnerability" class="finding-block" data-severity="Medium" data-title="mholt/archiver: path traversal vulnerability local go.mod cve-2024-0406 cwe-22 local (filesystem)"><hr>
 <h1>mholt/archiver: path traversal vulnerability</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 6.1 (CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:L/I:H/A:N)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-0406, CWE-22</p>
 <h2>Description</h2>
 <p>A flaw was discovered in the mholt/archiver package. This flaw allows an attacker to create a specially crafted tar file, which, when unpacked, may allow access to restricted files or directories. This issue can allow the creation or overwriting of files with the user's or application's privileges using the library.</p>
@@ -1744,11 +1382,15 @@ Installed: 1.9.2
 <pre><code>Package: github.com/mholt/archiver/v3
 Installed: 3.5.1
 </code></pre></div>
-<div id="opa-opa-smb-force-authentication" class="finding-block" data-severity="Medium" data-title="opa: opa smb force-authentication cve-2024-8260 cwe-294 local (filesystem)"><hr>
+<div id="opa-opa-smb-force-authentication" class="finding-block" data-severity="Medium" data-title="opa: opa smb force-authentication local go.mod cve-2024-8260 cwe-294 local (filesystem)"><hr>
 <h1>opa: OPA SMB Force-Authentication</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 7.3 (CVSS:3.1/AV:L/AC:L/PR:L/UI:R/S:U/C:H/I:H/A:H)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-8260, CWE-294</p>
 <h2>Description</h2>
 <p>A SMB force-authentication vulnerability exists in all versions of OPA for Windows prior to v0.68.0. The vulnerability exists because of improper input validation, allowing a user to pass an arbitrary SMB share instead of a Rego file as an argument to OPA CLI or to one of the OPA Go library’s functions.</p>
@@ -1780,11 +1422,15 @@ Installed: 3.5.1
 <pre><code>Package: github.com/open-policy-agent/opa
 Installed: 0.60.0
 </code></pre></div>
-<div id="cosign-malicious-attachments-can-cause-system-wide-denial-of-service" class="finding-block" data-severity="Medium" data-title="cosign: malicious attachments can cause system-wide denial of service cve-2024-29902 cwe-770 local (filesystem)"><hr>
+<div id="cosign-malicious-attachments-can-cause-system-wide-denial-of-service" class="finding-block" data-severity="Medium" data-title="cosign: malicious attachments can cause system-wide denial of service local go.mod cve-2024-29902 cwe-770 local (filesystem)"><hr>
 <h1>cosign: Malicious attachments can cause system-wide denial of service</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 4.2 (CVSS:3.1/AV:N/AC:H/PR:H/UI:R/S:U/C:N/I:N/A:H)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-29902, CWE-770</p>
 <h2>Description</h2>
 <p>Cosign provides code signing and transparency for containers and binaries. Prior to version 2.2.4, a remote image with a malicious attachment can cause denial of service of the host machine running Cosign. This can impact other services on the machine that rely on having memory available such as a Redis database which can result in data loss. It can also impact the availability of other services on the machine that will not be available for the duration of the machine denial. The root cause of this issue is that Cosign reads the attachment from a remote image entirely into memory without checking the size of the attachment first. As such, a large attachment can make Cosign read a large attachment into memory; If the attachments size is larger than the machine has memory available, the machine will be denied of service. The Go runtime will make a SigKill after a few seconds of system-wide denial. This issue can allow a supply-chain escalation from a compromised registry to the Cosign user: If an attacher has compromised a registry or the account of an image vendor, they can include a malicious attachment and hurt the image consumer. Version 2.2.4 contains a patch for the vulnerability.</p>
@@ -1817,11 +1463,15 @@ Installed: 0.60.0
 <pre><code>Package: github.com/sigstore/cosign/v2
 Installed: 2.2.2
 </code></pre></div>
-<div id="cosign-malicious-artifects-can-cause-machine-wide-denial-of-service" class="finding-block" data-severity="Medium" data-title="cosign: malicious artifects can cause machine-wide denial of service cve-2024-29903 cwe-770 local (filesystem)"><hr>
+<div id="cosign-malicious-artifects-can-cause-machine-wide-denial-of-service" class="finding-block" data-severity="Medium" data-title="cosign: malicious artifects can cause machine-wide denial of service local go.mod cve-2024-29903 cwe-770 local (filesystem)"><hr>
 <h1>cosign: Malicious artifects can cause machine-wide denial of service</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 4.2 (CVSS:3.1/AV:N/AC:H/PR:H/UI:R/S:U/C:N/I:N/A:H)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2024-29903, CWE-770</p>
 <h2>Description</h2>
 <p>Cosign provides code signing and transparency for containers and binaries. Prior to version 2.2.4, maliciously-crafted software artifacts can cause denial of service of the machine running Cosign thereby impacting all services on the machine. The root cause is that Cosign creates slices based on the number of signatures, manifests or attestations in untrusted artifacts. As such, the untrusted artifact can control the amount of memory that Cosign allocates. The exact issue is Cosign allocates excessive memory on the lines that creates a slice of the same length as the manifests. Version 2.2.4 contains a patch for the vulnerability.</p>
@@ -1854,11 +1504,15 @@ Installed: 2.2.2
 <pre><code>Package: github.com/sigstore/cosign/v2
 Installed: 2.2.2
 </code></pre></div>
-<div id="golang-net-http-x-net-http2-unlimited-number-of-continuation-frames-causes-dos" class="finding-block" data-severity="Medium" data-title="golang: net/http, x/net/http2: unlimited number of continuation frames causes dos cve-2023-45288 local (filesystem)"><hr>
+<div id="golang-net-http-x-net-http2-unlimited-number-of-continuation-frames-causes-dos" class="finding-block" data-severity="Medium" data-title="golang: net/http, x/net/http2: unlimited number of continuation frames causes dos local go.mod cve-2023-45288 local (filesystem)"><hr>
 <h1>golang: net/http, x/net/http2: unlimited number of CONTINUATION frames causes DoS</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 7.5 (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H)</p>
 <p><strong>Source</strong>: trivy</p>
+<p><strong>Affected</strong>:</p>
+<ul>
+<li>local go.mod</li>
+</ul>
 <p><strong>Identifiers</strong>: CVE-2023-45288</p>
 <h2>Description</h2>
 <p>An attacker may cause an HTTP/2 endpoint to read arbitrary amounts of header data by sending an excessive number of CONTINUATION frames. Maintaining HPACK state requires parsing and processing all HEADERS and CONTINUATION frames on a connection. When a request's headers exceed MaxHeaderBytes, no memory is allocated to store the excess headers, but they are still parsed. This permits an attacker to cause an HTTP/2 endpoint to read arbitrary amounts of header data, all associated with a request which is going to be rejected. These headers can include Huffman-encoded data which is significantly more expensive for the receiver to decode than for an attacker to send. The fix sets a limit on the amount of excess header frames we will process before closing a connection.</p>
@@ -1921,7 +1575,7 @@ Installed: 0.22.0
 </code></pre></div>
 <div id="strict-transport-security-misconfiguration" class="finding-block" data-severity="Medium" data-title="strict transport security misconfiguration 127.0.0.1 / burp-type:134217728 127.0.0.1"><hr>
 <h1>Strict Transport Security Misconfiguration</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>Source</strong>: burp</p>
 <p><strong>Port</strong>: 443/tcp</p>
 <p><strong>Affected</strong>:</p>
@@ -1947,7 +1601,7 @@ Installed: 0.22.0
 <p>The parameter max-age gives the time frame for requirement of HTTPS in seconds and should be chosen quite high, e.g. several months.            A value below 7776000 is considered as too low by this scanner check.             The flag includeSubDomains defines that the policy applies also for sub domains of the sender of the response.</p>
 <h2>Hosts</h2>
 <ul>
-<li>127.0.0.1 (127.0.0.1)</li>
+<li>127.0.0.1</li>
 </ul>
 <h2>Evidence</h2>
 <h3>path</h3>
@@ -1960,7 +1614,7 @@ Installed: 0.22.0
 </code></pre></div>
 <div id="ssl-certificate" class="finding-block" data-severity="Medium" data-title="ssl certificate 127.0.0.1 / burp-type:16777472 cwe-295 cwe-326 cwe-327 127.0.0.1"><hr>
 <h1>SSL certificate</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>Source</strong>: burp</p>
 <p><strong>Port</strong>: 443/tcp</p>
 <p><strong>Affected</strong>:</p>
@@ -2005,7 +1659,7 @@ Installed: 0.22.0
 </ul>
 <h2>Hosts</h2>
 <ul>
-<li>127.0.0.1 (127.0.0.1)</li>
+<li>127.0.0.1</li>
 </ul>
 <h2>Evidence</h2>
 <h3>path</h3>
@@ -2018,7 +1672,7 @@ Installed: 0.22.0
 </code></pre></div>
 <div id="external-service-interaction-dns" class="finding-block" data-severity="High" data-title="external service interaction (dns) 127.0.0.1 / burp-type:3146240 cwe-918 cwe-406 127.0.0.1"><hr>
 <h1>External service interaction (DNS)</h1>
-<p><strong>Severity</strong>: High</p>
+<p><strong>Severity</strong>: <span class="sev sev-high">High</span></p>
 <p><strong>Source</strong>: burp</p>
 <p><strong>Port</strong>: 443/tcp</p>
 <p><strong>Affected</strong>:</p>
@@ -2053,7 +1707,7 @@ These measures might include blocking network access from the application server
 </ul>
 <h2>Hosts</h2>
 <ul>
-<li>127.0.0.1 (127.0.0.1)</li>
+<li>127.0.0.1</li>
 </ul>
 <h2>Evidence</h2>
 <h3>path</h3>
@@ -2075,7 +1729,7 @@ lookupHost: xxxxxxxxxxxxxxxxxxxxxx.burpcollaborator.net
 </code></pre></div>
 <div id="ssl-scanner-offer-sslv3" class="finding-block" data-severity="High" data-title="[ssl scanner] offer sslv3 127.0.0.1 / burp-type:134217728 127.0.0.1"><hr>
 <h1>[SSL Scanner] Offer SSLv3</h1>
-<p><strong>Severity</strong>: High</p>
+<p><strong>Severity</strong>: <span class="sev sev-high">High</span></p>
 <p><strong>Source</strong>: burp</p>
 <p><strong>Port</strong>: 443/tcp</p>
 <p><strong>Affected</strong>:</p>
@@ -2089,7 +1743,7 @@ lookupHost: xxxxxxxxxxxxxxxxxxxxxx.burpcollaborator.net
 <p>SSLv3 should never be enabled on production systems.</p>
 <h2>Hosts</h2>
 <ul>
-<li>127.0.0.1 (127.0.0.1)</li>
+<li>127.0.0.1</li>
 </ul>
 <h2>Evidence</h2>
 <h3>path</h3>
@@ -2102,7 +1756,7 @@ lookupHost: xxxxxxxxxxxxxxxxxxxxxx.burpcollaborator.net
 </code></pre></div>
 <div id="ssl-scanner-poodle-sslv3" class="finding-block" data-severity="High" data-title="[ssl scanner] poodle (sslv3) 127.0.0.1 / burp-type:134217728 127.0.0.1"><hr>
 <h1>[SSL Scanner] POODLE (SSLv3)</h1>
-<p><strong>Severity</strong>: High</p>
+<p><strong>Severity</strong>: <span class="sev sev-high">High</span></p>
 <p><strong>Source</strong>: burp</p>
 <p><strong>Port</strong>: 443/tcp</p>
 <p><strong>Affected</strong>:</p>
@@ -2119,7 +1773,7 @@ lookupHost: xxxxxxxxxxxxxxxxxxxxxx.burpcollaborator.net
 </ul>
 <h2>Hosts</h2>
 <ul>
-<li>127.0.0.1 (127.0.0.1)</li>
+<li>127.0.0.1</li>
 </ul>
 <h2>Evidence</h2>
 <h3>path</h3>
@@ -2132,7 +1786,7 @@ lookupHost: xxxxxxxxxxxxxxxxxxxxxx.burpcollaborator.net
 </code></pre></div>
 <div id="ssl-scanner-breach" class="finding-block" data-severity="Medium" data-title="[ssl scanner] breach 127.0.0.1 / burp-type:134217728 127.0.0.1"><hr>
 <h1>[SSL Scanner] BREACH</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>Source</strong>: burp</p>
 <p><strong>Port</strong>: 443/tcp</p>
 <p><strong>Affected</strong>:</p>
@@ -2146,7 +1800,7 @@ lookupHost: xxxxxxxxxxxxxxxxxxxxxx.burpcollaborator.net
 <p>Disable HTTP compression on the server or ignored if there is no secret in the page.</p>
 <h2>Hosts</h2>
 <ul>
-<li>127.0.0.1 (127.0.0.1)</li>
+<li>127.0.0.1</li>
 </ul>
 <h2>Evidence</h2>
 <h3>path</h3>
@@ -2159,7 +1813,7 @@ lookupHost: xxxxxxxxxxxxxxxxxxxxxx.burpcollaborator.net
 </code></pre></div>
 <div id="microsoft-windows-remote-desktop-protocol-server-man-in-the-middle-weakness" class="finding-block" data-severity="Medium" data-title="microsoft windows remote desktop protocol server man-in-the-middle weakness nessus-plugin:18405 cve-2005-1794 10.31.112.24 (qa3app04) 10.31.112.23 (qa3app03)"><hr>
 <h1>Microsoft Windows Remote Desktop Protocol Server Man-in-the-Middle Weakness</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 5.1 (CVSS2#AV:N/AC:H/Au:N/C:P/I:P/A:P)</p>
 <p><strong>Source</strong>: nessus</p>
 <p><strong>Port</strong>: 3389/tcp</p>
@@ -2181,7 +1835,7 @@ lookupHost: xxxxxxxxxxxxxxxxxxxxxx.burpcollaborator.net
 </ul>
 <h2>Reported by</h2>
 <h3>nessus</h3>
-<p><strong>Severity</strong>: Medium, <strong>CVSS Score</strong>: 5.1 (CVSS2#AV:N/AC:H/Au:N/C:P/I:P/A:P)</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span>, <strong>CVSS Score</strong>: 5.1 (CVSS2#AV:N/AC:H/Au:N/C:P/I:P/A:P), <strong>Hosts</strong>: 10.31.112.24 (qa3app04)</p>
 <p>It may be possible to get access to the remote host.</p>
 <p>The remote version of the Remote Desktop Protocol Server (Terminal Service) is vulnerable to a man-in-the-middle (MiTM) attack. The RDP client makes no effort to validate the identity of the server when setting up encryption. An attacker with the ability to intercept traffic from the RDP server can establish encryption with the client and server without being detected. A MiTM attack of this nature would allow the attacker to obtain any sensitive information transmitted, including authentication credentials.</p>
 <p>This flaw exists because the RDP server stores a hardcoded RSA private key in the mstlsapi.dll library. Any local user with access to this file (on any Windows system) can retrieve the key and use it for this attack.</p>
@@ -2191,7 +1845,7 @@ lookupHost: xxxxxxxxxxxxxxxxxxxxxx.burpcollaborator.net
 <li>Select the 'Allow connections only from computers running Remote Desktop with Network Level Authentication' setting if it is available.</li>
 </ul>
 <h3>nessus</h3>
-<p><strong>Severity</strong>: Medium, <strong>CVSS Score</strong>: 5.1 (CVSS2#AV:N/AC:H/Au:N/C:P/I:P/A:P)</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span>, <strong>CVSS Score</strong>: 5.1 (CVSS2#AV:N/AC:H/Au:N/C:P/I:P/A:P), <strong>Hosts</strong>: 10.31.112.23 (qa3app03)</p>
 <p>It may be possible to get access to the remote host.</p>
 <p>The remote version of the Remote Desktop Protocol Server (Terminal Service) is vulnerable to a man-in-the-middle (MiTM) attack. The RDP client makes no effort to validate the identity of the server when setting up encryption. An attacker with the ability to intercept traffic from the RDP server can establish encryption with the client and server without being detected. A MiTM attack of this nature would allow the attacker to obtain any sensitive information transmitted, including authentication credentials.</p>
 <p>This flaw exists because the RDP server stores a hardcoded RSA private key in the mstlsapi.dll library. Any local user with access to this file (on any Windows system) can retrieve the key and use it for this attack.</p>
@@ -2222,7 +1876,7 @@ Service: msrdp
 </code></pre></div>
 <div id="terminal-services-encryption-level-is-medium-or-low" class="finding-block" data-severity="Medium" data-title="terminal services encryption level is medium or low nessus-plugin:57690 10.31.112.24 (qa3app04) 10.31.112.23 (qa3app03)"><hr>
 <h1>Terminal Services Encryption Level is Medium or Low</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 4.3 (CVSS2#AV:N/AC:M/Au:N/C:P/I:N/A:N)</p>
 <p><strong>Source</strong>: nessus</p>
 <p><strong>Port</strong>: 3389/tcp</p>
@@ -2233,7 +1887,7 @@ Service: msrdp
 <p>Using weak cryptography with this service may allow an attacker to eavesdrop on the communications more easily and obtain screenshots and/or keystrokes.</p>
 <h2>Remediation</h2>
 <p>Change RDP encryption level to one of :</p>
-<ol>
+<ol start="3">
 <li>
 <p>High</p>
 </li>
@@ -2243,13 +1897,13 @@ Service: msrdp
 </ol>
 <h2>Reported by</h2>
 <h3>nessus</h3>
-<p><strong>Severity</strong>: Medium, <strong>CVSS Score</strong>: 4.3 (CVSS2#AV:N/AC:M/Au:N/C:P/I:N/A:N)</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span>, <strong>CVSS Score</strong>: 4.3 (CVSS2#AV:N/AC:M/Au:N/C:P/I:N/A:N), <strong>Hosts</strong>: 10.31.112.24 (qa3app04)</p>
 <p>The remote host is using weak cryptography.</p>
 <p>The remote Terminal Services service is not configured to use strong cryptography. </p>
 <p>Using weak cryptography with this service may allow an attacker to eavesdrop on the communications more easily and obtain screenshots and/or keystrokes.</p>
 <p><strong>Remediation</strong>:</p>
 <p>Change RDP encryption level to one of :</p>
-<ol>
+<ol start="3">
 <li>
 <p>High</p>
 </li>
@@ -2258,13 +1912,13 @@ Service: msrdp
 </li>
 </ol>
 <h3>nessus</h3>
-<p><strong>Severity</strong>: Medium, <strong>CVSS Score</strong>: 4.3 (CVSS2#AV:N/AC:M/Au:N/C:P/I:N/A:N)</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span>, <strong>CVSS Score</strong>: 4.3 (CVSS2#AV:N/AC:M/Au:N/C:P/I:N/A:N), <strong>Hosts</strong>: 10.31.112.23 (qa3app03)</p>
 <p>The remote host is using weak cryptography.</p>
 <p>The remote Terminal Services service is not configured to use strong cryptography. </p>
 <p>Using weak cryptography with this service may allow an attacker to eavesdrop on the communications more easily and obtain screenshots and/or keystrokes.</p>
 <p><strong>Remediation</strong>:</p>
 <p>Change RDP encryption level to one of :</p>
-<ol>
+<ol start="3">
 <li>
 <p>High</p>
 </li>
@@ -2301,7 +1955,7 @@ Service: msrdp
 </code></pre></div>
 <div id="smb-signing-disabled" class="finding-block" data-severity="Medium" data-title="smb signing disabled nessus-plugin:57608 10.31.112.24 (qa3app04) 10.31.112.23 (qa3app03)"><hr>
 <h1>SMB Signing Disabled</h1>
-<p><strong>Severity</strong>: Medium</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span></p>
 <p><strong>CVSS Score</strong>: 5.0 (CVSS2#AV:N/AC:L/Au:N/C:N/I:P/A:N)</p>
 <p><strong>Source</strong>: nessus</p>
 <p><strong>Port</strong>: 445/tcp</p>
@@ -2318,12 +1972,12 @@ Service: msrdp
 </ul>
 <h2>Reported by</h2>
 <h3>nessus</h3>
-<p><strong>Severity</strong>: Medium, <strong>CVSS Score</strong>: 5.0 (CVSS2#AV:N/AC:L/Au:N/C:N/I:P/A:N)</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span>, <strong>CVSS Score</strong>: 5.0 (CVSS2#AV:N/AC:L/Au:N/C:N/I:P/A:N), <strong>Hosts</strong>: 10.31.112.24 (qa3app04)</p>
 <p>Signing is disabled on the remote SMB server.  This can allow man-in-the-middle attacks against the SMB server.</p>
 <p><strong>Remediation</strong>:</p>
 <p>Enforce message signing in the host's configuration.  On Windows, this is found in the Local Security Policy.  On Samba, the setting is called 'server signing'.  See the 'see also' links for further details.</p>
 <h3>nessus</h3>
-<p><strong>Severity</strong>: Medium, <strong>CVSS Score</strong>: 5.0 (CVSS2#AV:N/AC:L/Au:N/C:N/I:P/A:N)</p>
+<p><strong>Severity</strong>: <span class="sev sev-medium">Medium</span>, <strong>CVSS Score</strong>: 5.0 (CVSS2#AV:N/AC:L/Au:N/C:N/I:P/A:N), <strong>Hosts</strong>: 10.31.112.23 (qa3app03)</p>
 <p>Signing is disabled on the remote SMB server.  This can allow man-in-the-middle attacks against the SMB server.</p>
 <p><strong>Remediation</strong>:</p>
 <p>Enforce message signing in the host's configuration.  On Windows, this is found in the Local Security Policy.  On Samba, the setting is called 'server signing'.  See the 'see also' links for further details.</p>

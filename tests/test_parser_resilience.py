@@ -413,3 +413,14 @@ def test_encodings_line_endings_and_bad_bytes(tmp_path, name, encoding):
             assert code == 1, (fmt, output)
             assert error.format(file=path.name) in output, (fmt, output)
             assert not out.exists()
+
+
+@pytest.mark.parametrize("payload", ['{"vulns": [{"id": 1}]}', '[{"foo": "bar"}]'])
+def test_unknown_valid_json_structure_is_not_blamed_on_nuclei(tmp_path, payload):
+    path = tmp_path / "other.json"
+    path.write_text(payload, encoding="utf-8")
+    code, output = run(tmp_path, path.name, "-o", "out")
+    assert code == 1
+    assert "unknown JSON structure" in output
+    assert "Nuclei" not in output
+    assert not (tmp_path / "out").exists()

@@ -27,7 +27,7 @@ Enforce message signing in the host's configuration.  On Windows, this is found 
 
 ### nessus
 
-**Severity**: Medium, **CVSS Score**: 5.0 (CVSS2#AV:N/AC:L/Au:N/C:N/I:P/A:N)
+**Severity**: Medium, **CVSS Score**: 5.0 (CVSS2#AV:N/AC:L/Au:N/C:N/I:P/A:N), **Hosts**: 10.31.112.24 (qa3app04)
 
 Signing is disabled on the remote SMB server.  This can allow man-in-the-middle attacks against the SMB server.
 
@@ -39,7 +39,7 @@ Enforce message signing in the host's configuration.  On Windows, this is found 
 
 ### nessus
 
-**Severity**: Medium, **CVSS Score**: 5.0 (CVSS2#AV:N/AC:L/Au:N/C:N/I:P/A:N)
+**Severity**: Medium, **CVSS Score**: 5.0 (CVSS2#AV:N/AC:L/Au:N/C:N/I:P/A:N), **Hosts**: 10.31.112.23 (qa3app03)
 
 Signing is disabled on the remote SMB server.  This can allow man-in-the-middle attacks against the SMB server.
 

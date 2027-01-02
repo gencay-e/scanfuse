@@ -22,7 +22,7 @@ If OpenSSL is used, update to version 1.0.1j or higher. Otherwise, update the we
 - For Internet Explorer 6, there is an option to disable SSLv3 and enable TLS1.0. However, it is only advisable as a workaround.
 
 ## Hosts
-- 127.0.0.1 (127.0.0.1)
+- 127.0.0.1
 
 
 ## Evidence

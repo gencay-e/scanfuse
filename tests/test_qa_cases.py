@@ -24,13 +24,13 @@ from scanfuse.utils import mark_input
      [("Test", "Info", 1)]),
     ("trivy", json.dumps({"SchemaVersion": 2, "ArtifactName": "test", "Results": [{
         "Vulnerabilities": [{"VulnerabilityID": "CVE-1", "CVSS": {"nvd": "V3Score"}}],
-    }]}), [("CVE-1 in ", "Info", 1)]),
+    }]}), [("CVE-1", "Info", 1)]),
     ("trivy", json.dumps({"SchemaVersion": 2, "ArtifactName": "test", "Results": [{
         "Misconfigurations": [{"ID": "MISC-1", "CauseMetadata": "Some string cause"}],
     }]}), [("MISC-1", "Info", 2)]),
     ("trivy", json.dumps({"SchemaVersion": 2, "ArtifactName": "test", "Results": [{
         "Vulnerabilities": [{"VulnerabilityID": "CVE-1", "Severity": None}],
-    }]}), [("CVE-1 in ", "Info", 1)]),
+    }]}), [("CVE-1", "Info", 1)]),
 ])
 def test_existing_qa_cases_export_without_data_loss(tmp_path, monkeypatch, format_hint, payload, expected):
     monkeypatch.chdir(tmp_path)

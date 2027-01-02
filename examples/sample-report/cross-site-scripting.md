@@ -9,6 +9,9 @@
 **Affected**:
 
 - 10.2.100.1 /demo/EvalInjection2.php \[command parameter\]
+- 10.2.100.1 /demo/XSS-reflected2.php \[username parameter\]
+- 10.2.100.1 /demo/XPathInjection2.php \[username parameter\]
+- 10.2.100.1 /demo/XPathInjection2.php \[password parameter\]
 
 
 **Identifiers**: zap-plugin:40012
@@ -57,7 +60,7 @@ Ensure that you perform input validation at well-defined interfaces within the a
 
 
 ## Evidence
-### http-request
+### http-request (zap)
 
 Source: zap; Hosts: 10.2.100.1
 
@@ -65,6 +68,39 @@ Source: zap; Hosts: 10.2.100.1
 Request: http://10.2.100.1/demo/EvalInjection2.php
 Parameter: command
 Attack: </pre><script>alert(1);</script><pre>
+```
+
+
+### http-request (zap)
+
+Source: zap; Hosts: 10.2.100.1
+
+```
+Request: http://10.2.100.1/demo/XSS-reflected2.php
+Parameter: username
+Attack: <script>alert(1);</script>
+```
+
+
+### http-request (zap)
+
+Source: zap; Hosts: 10.2.100.1
+
+```
+Request: http://10.2.100.1/demo/XPathInjection2.php
+Parameter: username
+Attack: '"<script>alert(1);</script>
+```
+
+
+### http-request (zap)
+
+Source: zap; Hosts: 10.2.100.1
+
+```
+Request: http://10.2.100.1/demo/XPathInjection2.php
+Parameter: password
+Attack: '"<script>alert(1);</script>
 ```
 
 

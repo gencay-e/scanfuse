@@ -38,6 +38,8 @@ class ScopeCheck:
     baseline: dict[str, Any] | None = None
     differences: list[str] = field(default_factory=list)
     previous: list[Finding] = field(default_factory=list)
+    # Unchanged findings with the hosts they lost and gained.
+    host_changes: list[tuple[Finding, list[str], list[str]]] = field(default_factory=list)
 
     def summary(self) -> dict[str, Any]:
         if self.baseline is None:
@@ -76,8 +78,10 @@ def _read_scope(data: dict[str, Any]) -> dict[str, Any] | None:
         isinstance(scope, dict)
         and isinstance(scope.get("scanner_families"), list)
         and all(isinstance(name, str) for name in scope["scanner_families"])
+        and len(set(scope["scanner_families"])) == len(scope["scanner_families"])
         and isinstance(scope.get("sarif_tools", []), list)
         and all(isinstance(name, str) for name in scope.get("sarif_tools", []))
+        and len(set(scope.get("sarif_tools", []))) == len(scope.get("sarif_tools", []))
         and (scope.get("host_filter") is None or isinstance(scope["host_filter"], str))
         and (scope.get("min_severity") is None or scope["min_severity"] in SEVERITIES)
         and isinstance(scope.get("config_fingerprint"), str)
@@ -85,7 +89,15 @@ def _read_scope(data: dict[str, Any]) -> dict[str, Any] | None:
         raise ValueError("baseline scope is invalid")
     if has_surrogates(scope):
         raise ValueError("baseline scope contains invalid Unicode surrogates")
-    return {name: scope[name] for name in SCOPE_FIELDS if name in scope}
+    normalized: dict[str, Any] = {
+        "scanner_families": scope["scanner_families"],
+        "host_filter": scope.get("host_filter"),
+        "min_severity": scope.get("min_severity"),
+        "config_fingerprint": scope["config_fingerprint"],
+    }
+    if "sarif_tools" in scope:
+        normalized["sarif_tools"] = scope["sarif_tools"]
+    return normalized
 
 
 def _as_today(f: Finding) -> Finding:
@@ -100,7 +112,7 @@ def _as_today(f: Finding) -> Finding:
     observations = []
     for o in f.observations:
         name, path = site_name(o.host)
-        observations.append(o.model_copy(update={"host": name or None, "location": o.location or path}))
+        observations.append(o.model_copy(update={"host": name or None, "location": o.location or path or None}))
     evidence = [e.model_copy(update={"hosts": [site_name(name)[0] for name in e.hosts]}) for e in f.evidence]
     sources = [s.model_copy(update={"hosts": named(s.hosts)}) if s.hosts else s for s in f.sources]
     return f.model_copy(update={"hosts": named(f.hosts), "observations": observations, "evidence": evidence,
@@ -113,9 +125,11 @@ def _tools(scope: dict[str, Any]) -> set[str]:
 
 def _inside(finding: Finding, scope: dict[str, Any]) -> bool:
     """Whether the finding passes the host and severity filters of a scope."""
-    if scope["host_filter"] and not ScanfuseEngine.filter_by_host([finding], scope["host_filter"]):
+    host_filter = scope.get("host_filter")
+    if host_filter and not ScanfuseEngine.filter_by_host([finding], host_filter):
         return False
-    return not scope["min_severity"] or SEVERITY_RANK.get(finding.severity, 1) >= SEVERITY_RANK[scope["min_severity"]]
+    min_severity = scope.get("min_severity")
+    return not min_severity or SEVERITY_RANK.get(finding.severity, 1) >= SEVERITY_RANK[min_severity]
 
 
 def _compatible_findings(a: Finding, b: Finding, ignore: str | None = None) -> bool:
@@ -155,10 +169,11 @@ def _file_place(o: Observation) -> str | None:
 def _stable_ids(tool: str, identifiers: list[str]) -> list[str]:
     """Ids without what a new version of the tool writes differently: Trivy calls `DS002` now
     `DS-0002`, and Nikto has a list of references in the id column of its CSV file."""
-    if tool.startswith("trivy"):
-        return [re.sub(r"^(trivy[^:]*:)(?:AVD-)?([A-Z]+)-?0*(\d+)$", r"\1\2\3", i) for i in identifiers]
-    if tool == "nikto":
-        return [i for i in identifiers if re.fullmatch(r"\d+|(CVE|CWE)-.+", i)]
+    tools = {part.strip().lower() for part in tool.split(",") if part.strip()}
+    if any(part.startswith("trivy") for part in tools):
+        identifiers = [re.sub(r"^(trivy[^:]*:)(?:AVD-)?([A-Z]+)-?0*(\d+)$", r"\1\2\3", i) for i in identifiers]
+    if tools == {"nikto"}:
+        identifiers = [i for i in identifiers if re.fullmatch(r"\d+|(CVE|CWE)-.+", i)]
     return identifiers
 
 
@@ -170,7 +185,7 @@ def _portable(f: Finding, loose: bool = False) -> Finding:
     observations = []
     for o in f.observations:
         tool = o.source_tool.lower()
-        names = [re.sub(r"@(sha\d+:[0-9a-f]+|[^\s/:]+)", "", name) for item in o.logical_locations
+        names = [re.sub(r"(?<=[^\s/])@(sha\d+:[0-9a-f]+|[^\s/:]+)(?=$|[:\s])", "", name) for item in o.logical_locations
                  if (name := item.fully_qualified_name or item.decorated_name or item.name)]
         if tool == "grype" or not o.logical_suffix():
             names = []
@@ -218,13 +233,33 @@ def look_alikes(resolved: list[Finding], new: list[Finding]) -> list[Finding]:
     return [f for f in resolved if marks(f) & appeared]
 
 
+def shifted(resolved: list[Finding], unchanged: list[Finding]) -> list[Finding]:
+    """Resolved findings that have an unchanged one of the same kind in the same file or package:
+    lines move up when one of several hits is removed, or an id is added and --merge-packages now
+    puts it with another finding on the same host."""
+    def marks(f: Finding) -> set[tuple[str | None, ...]]:
+        found: set[tuple[str | None, ...]] = {
+            (o.host.casefold() if o.host else None, f.title.strip().casefold(),
+             re.sub(r":\d+(?::\d+)?$", "", _file_place(o) or o.physical_location.uri))
+            for o in f.observations if o.physical_location and o.region() is not None
+        }
+        if _package_vulnerability(f):
+            package = f.title.partition(" in ")[2].strip().casefold()
+            hosts: set[str | None] = set(_host_names(f)) or {None}
+            found |= {(host, i, package) for host in hosts for i in _nonlocal_ids(f) if not i.startswith(("cwe-", "wasc-"))}
+        return found
+
+    left = {mark for f in unchanged for mark in marks(f)}
+    return [f for f in resolved if marks(f) & left]
+
+
 def same_tool(resolved: list[Finding], new: list[Finding]) -> int:
     """How many resolved findings come from a tool that reports something new on the same host. A
     newer version of a scanner can give a problem another name and another ID."""
     def places(f: Finding) -> set[tuple[str, str]]:
         reports = [(s.source_tool, s.hosts or f.hosts) for s in f.sources] or [(f.source_tool, f.hosts)]
-        return {(tool, name) for tool, hosts in reports for h in hosts or [Host(ip="local")]
-                for name in ({h.ip, (h.hostname or h.ip).casefold()} - {"unknown"})}
+        return {(tool, name) for tool, hosts in reports if tool != "manual" for h in hosts or [Host(ip="local")]
+                for name in ({h.ip.strip().casefold(), (h.hostname or h.ip).strip().casefold()} - {"unknown", ""})}
 
     appeared = {place for f in new for place in places(f)}
     return sum(bool(places(f) & appeared) for f in resolved)
@@ -249,9 +284,16 @@ def silent_tools(findings: list[Finding], resolved: list[Finding], was_seen: Cal
 
     heard = {(tool, host.casefold()) for f in findings for tool, host in reports(f)}
     # A scan can name a host only by its IP this time.
-    heard |= {(s.source_tool, h.ip) for f in findings for s in f.sources for h in s.hosts or f.hosts}
+    for f in findings:
+        for tool, hosts in [(s.source_tool, s.hosts or f.hosts) for s in f.sources] or [(f.source_tool, f.hosts)]:
+            port = f" port {f.port}" if tool.lower() in {"burp", "nikto", "nuclei", "testssl.sh", "zap"} and f.port else ""
+            for h in hosts:
+                ip = h.ip.strip().casefold()
+                if ip and ip != "unknown":
+                    heard.add((tool, ip + port))
+    # A tester takes a fixed finding out of the file: nothing was scanned.
     silent = dict.fromkeys(f"{tool}: {host}" if host else tool for f in resolved for tool, host in sorted(reports(f))
-                           if (tool, host.casefold()) not in heard)
+                           if tool != "manual" and (tool, host.casefold()) not in heard)
     return list(silent)
 
 
@@ -260,10 +302,11 @@ def _same_site(a: Finding, b: Finding) -> bool:
     host here: an exclusion for one site says nothing about the next."""
     if not {t.strip() for t in a.source_tool.split(",")} & {t.strip() for t in b.source_tool.split(",")}:
         return False
-    hosts_a, hosts_b = ({(h.ip, (h.hostname or "").casefold()) for h in f.hosts} for f in (a, b))
+    hosts_a, hosts_b = ({(h.ip.strip().casefold(), (h.hostname or "").strip().casefold()) for h in f.hosts} for f in (a, b))
     if not hosts_a or not hosts_b or hosts_a & hosts_b:
         return True
-    ips_a, ips_b = {ip for ip, _ in hosts_a}, {ip for ip, _ in hosts_b}
+    ips_a = {ip for ip, _ in hosts_a if ip and ip != "unknown"}
+    ips_b = {ip for ip, _ in hosts_b if ip and ip != "unknown"}
     return any(not name and ip in ips_b for ip, name in hosts_a) or any(not name and ip in ips_a for ip, name in hosts_b)
 
 
@@ -295,20 +338,107 @@ def _related(a: Finding, b: Finding, packages: bool) -> bool:
     if not (_same_file(a, b) and overlap(a.regions(logical=False), b.regions(logical=False))
             and overlap(a.logical_places(), b.logical_places())):
         return False
-    if packages and _package_vulnerability(a):
+    if packages and _package_vulnerability(a) and _package_vulnerability(b):
         return True
     return overlap(_global_ids(a), _global_ids(b)) and overlap(other_ids(a), other_ids(b))
+
+
+class _KnownHosts:
+    """The hosts of some findings. A host can get another IP or a name in between two reports, but
+    two names on one IP, or two IPs with one name in the same report, are two hosts."""
+
+    def __init__(self, findings: Iterable[Finding]) -> None:
+        # The IP `local` marks files.
+        self.hosts = [h for f in findings for h in f.hosts if h.ip != "local" and host_label(h)]
+        self.pairs = {self.pair(h) for h in self.hosts}
+        self.ips, self.names = {ip for ip, _ in self.pairs}, {name for _, name in self.pairs}
+        first_ip: dict[str, str] = {}
+        self.several = {name for ip, name in self.pairs if ip and name and first_ip.setdefault(name, ip) != ip}
+
+    @staticmethod
+    def pair(h: Host) -> tuple[str, str]:
+        ip = h.ip.strip().casefold()
+        return ("" if ip == "unknown" else ip, (h.hostname or "").strip().casefold())
+
+    def has(self, h: Host, several: set[str]) -> bool:
+        ip, name = self.pair(h)
+        if not name:
+            return ip in self.ips
+        return (ip, name) in self.pairs or (ip != "" and (ip, "") in self.pairs) or ("", name) in self.pairs or (
+            name in self.names and (not ip or (name not in several and name not in self.several)))
+
+    def missing_in(self, *others: "_KnownHosts") -> list[str]:
+        return list(dict.fromkeys(host_label(h) for h in self.hosts if not any(o.has(h, self.several) for o in others)))
+
+
+def _host_changes(
+    findings: list[Finding], not_open: list[Finding], previous: list[Finding], known_triaged: list[Finding], packages: bool,
+) -> list[tuple[Finding, list[str], list[str]]]:
+    """The hosts that unchanged findings lost and gained. `previous` are the baseline findings that
+    still exist. Findings that are the same in every detail are compared one by one, the others by
+    title and port. `not_open` are further findings of this run: a host that has one of them did not
+    lose the finding, and `known_triaged` says the same about the baseline."""
+    def exact(f: Finding) -> object:
+        return (_identity(f, logical=False, packages=packages), f.logical_places(),
+                frozenset((tool, frozenset(ids)) for tool, ids in _explicit_tool_ids(f).items()),
+                frozenset(_local_ids(f).items()),
+                frozenset(o.physical_location.uri for o in f.observations if o.physical_location))
+
+    def grouped(items: Iterable[tuple[object, Finding]]) -> dict[object, list[Finding]]:
+        groups: dict[object, list[Finding]] = {}
+        for key, f in items:
+            groups.setdefault(key, []).append(f)
+        return groups
+
+    unchanged = [f for f in findings if f.status == "unchanged"]
+    still_open = {id(f) for f in unchanged}
+    before = {id(f) for f in previous}
+    now = grouped((exact(f), f) for f in [*unchanged, *not_open])
+    then = grouped((exact(f), f) for f in [*previous, *known_triaged])
+    both = now.keys() & then.keys()
+
+    def by_title(side: dict[object, list[Finding]], is_exact: bool) -> dict[object, list[Finding]]:
+        return grouped(((f.title.strip().casefold(), f.port), f)
+                       for key, group in side.items() if (key in both) is is_exact for f in group)
+
+    exact_now, exact_then, rest_now, rest_then = (by_title(now, True), by_title(then, True), by_title(now, False), by_title(then, False))
+    known = {id(side): {title: _KnownHosts(group) for title, group in side.items()}
+             for side in (exact_now, exact_then, rest_now, rest_then)}
+    # One finding can be two now: `/a` on two hosts, and one of them also has `/b`. So the hosts of
+    # the other findings with the title count too, but not those of another exact match.
+    pairs = [(now[key], then[key], rest_now, rest_then) for key in now if key in both]
+    pairs += [(rest_now.get(title, []), rest_then.get(title, []), exact_now, exact_then)
+              for title in dict.fromkeys([*rest_now, *rest_then])]
+    nothing = _KnownHosts([])
+    changes = []
+    for current, earlier, others_now, others_then in pairs:
+        title = next((f.title.strip().casefold(), f.port) for f in [*current, *earlier])
+        now_hosts = _KnownHosts(current), known[id(others_now)].get(title, nothing)
+        then_hosts = _KnownHosts(earlier), known[id(others_then)].get(title, nothing)
+        shown = [f for f in current if id(f) in still_open]
+        named = shown or [f for f in others_now.get(title, []) if id(f) in still_open]
+        # Without a host in one of the reports nothing is known about a change.
+        if not named or not any(k.hosts for k in now_hosts) or not any(k.hosts for k in then_hosts):
+            continue
+        lost = _KnownHosts(f for f in earlier if id(f) in before).missing_in(*now_hosts)
+        gained = _KnownHosts(shown).missing_in(*then_hosts)
+        if lost or gained:
+            changes.append((max(named, key=lambda f: SEVERITY_RANK[f.severity]), lost, gained))
+    return changes
 
 
 def compare_baseline(
     findings: list[Finding], path: Path, *, complete: bool = True,
     filter_previous: Callable[[list[Finding]], list[Finding]] | None = None,
     scope: ScopeCheck | None = None, merge_packages: bool = False, excluded: Iterable[Finding] = (),
+    triaged: Iterable[Finding] = (),
 ) -> list[Finding]:
     """Mark findings unchanged or new and return the resolved baseline findings.
 
     `excluded` are the findings of this run that the configuration leaves out. They are not
-    reported, but a baseline finding of which one is left is not resolved.
+    reported, but a baseline finding of which one is left is not resolved. `triaged` are those that
+    still exist but are not open: a baseline finding that is one of them now is not resolved, and
+    one that the baseline lists as triaged is not new when it is open again.
 
     With `scope`, a baseline whose scope differs from the current run is compared only inside
     the scope both runs share: a finding is `new` only if the baseline would have reported it
@@ -317,38 +447,42 @@ def compare_baseline(
     scanner family of the baseline with the same configuration. Other findings get no status.
     """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except RecursionError as exc:
         raise ValueError("baseline JSON nesting is too deep") from exc
     # schema_version 3 was only written by unreleased 1.3.0 development builds; it is read like 2.
-    if not isinstance(data, dict) or data.get("schema_version") not in (2, 3):
+    if not isinstance(data, dict) or type(data.get("schema_version")) is not int or data.get("schema_version") not in (2, 3):
         raise ValueError("baseline must be a schema_version 2 report")
     if data.get("complete") is not True:
         raise ValueError("baseline report must be complete")
     if not isinstance(data.get("findings"), list):
         raise ValueError("baseline findings must be a list")
+    if not isinstance(data.get("triaged", []), list):
+        raise ValueError("baseline triaged findings must be a list")
     baseline_scope = _read_scope(data)
+    known_triaged = [_as_today(Finding.model_validate(item)) for item in data.get("triaged", [])]
     previous = [_as_today(Finding.model_validate(item)) for item in data["findings"]]
-    if any(has_surrogates(finding.model_dump()) for finding in previous):
+    if any(has_surrogates(finding.model_dump()) for finding in [*previous, *known_triaged]):
         raise ValueError("baseline contains findings with invalid Unicode surrogates")
     all_previous = previous
     if filter_previous is not None:
-        previous = filter_previous(previous)
+        previous, known_triaged = filter_previous(previous), filter_previous(known_triaged)
 
     # Without a scope difference, every unmatched finding is new and every missing one resolved.
     new_allowed, may_resolve = True, True
     new_limit: dict[str, Any] | None = None
     if scope is not None:
         scope.baseline = baseline_scope
-        scope.previous = previous
+        scope.previous = [*previous, *known_triaged]
         if baseline_scope is not None:
             current = scope.current
             if "sarif" in baseline_scope["scanner_families"] and "sarif_tools" not in baseline_scope:
                 # Written before 1.5.0: only tools with findings are known. Whether another tool of
                 # this run was missing or found nothing is unknown, so the scopes count as different.
                 known = {tool.strip() for prev in all_previous for tool in prev.source_tool.split(",")}
-                known -= {"", "scanfuse", "testssl.sh", *baseline_scope["scanner_families"]}
-                if known == set(current.get("sarif_tools", [])):
+                current_sarif = set(current.get("sarif_tools", []))
+                known -= ({"", "scanfuse", "testssl.sh", *baseline_scope["scanner_families"]} - current_sarif)
+                if known == current_sarif:
                     current = {name: value for name, value in current.items() if name != "sarif_tools"}
                 else:
                     baseline_scope["sarif_tools"] = sorted(known)
@@ -388,35 +522,94 @@ def compare_baseline(
     added = [f for f in findings if not any(same(f, prev) for prev in before_by_id.get(key(f), ()))]
 
     def partners(items: list[Finding], others: list[Finding], same_site: bool = False) -> set[int]:
+        def non_cpe_tool_sigs(f: Finding) -> dict[str, frozenset[tuple[tuple[str, tuple[str, ...]], ...]]]:
+            return {
+                tool: frozenset(tuple(entry for entry in signature if entry[0] != "cpe") for signature in signatures)
+                for tool, signatures in _explicit_tool_ids(f).items()
+            }
+
         # A finding without a host can belong to any host: it is stored under None, and all
         # findings are stored under "*", which no host is called.
+        by_obj: dict[int, Finding] = {id(other): other for other in others}
         by_place: dict[object, list[Finding]] = {}
+        by_region: dict[object, list[Finding]] = {}
+        no_region: dict[object, list[Finding]] = {}
+        by_global: dict[object, list[Finding]] = {}
+        no_global: dict[object, list[Finding]] = {}
+        by_tool: dict[object, dict[str, set[int]]] = {}
+        by_tool_sig: dict[object, list[Finding]] = {}
         for other in others:
+            oid = id(other)
+            other_regions = other.regions(logical=False)
+            other_globals = _global_ids(other)
+            other_sigs = non_cpe_tool_sigs(other)
             for place in _place_keys(other, [*(_host_names(other) or [None]), "*"]):
                 by_place.setdefault(place, []).append(other)
-                for region in other.regions(logical=False):
-                    by_place.setdefault((place, region), []).append(other)
-        # Dozens of findings with one title at one place of a host differ in their ids or in their
-        # lines: only those with the same line can pair up.
+                if other_regions:
+                    for region in other_regions:
+                        by_region.setdefault((place, region), []).append(other)
+                else:
+                    no_region.setdefault(place, []).append(other)
+                if other_globals:
+                    for gid in other_globals:
+                        by_global.setdefault((place, gid), []).append(other)
+                else:
+                    no_global.setdefault(place, []).append(other)
+                for tool, sig in other_sigs.items():
+                    by_tool.setdefault(place, {}).setdefault(tool, set()).add(oid)
+                    by_tool_sig.setdefault((place, tool, sig), []).append(other)
+
+        # Narrow large buckets using exact necessary conditions of _related() so matching
+        # candidates are never silently dropped (including empty IDs, CPE changes, cross-tool
+        # matches, missing regions, and --merge-packages).
         def has_partner(f: Finding) -> bool:
             names = _host_names(f)
-            nearby = []
+            regions = f.regions(logical=False)
+            gids = _global_ids(f)
+            tool_sigs = non_cpe_tool_sigs(f)
+            skip_global = merge_packages and bool(_package_vulnerability(f))
+            candidates: dict[int, Finding] = {}
             for place in _place_keys(f, [*names, None] if names else ["*"]):
                 group = by_place.get(place, [])
-                if len(group) > 50:
-                    nearby += [by_place.get((place, region), []) for region in f.regions(logical=False)]
+                if len(group) <= 50:
+                    for other in group:
+                        candidates[id(other)] = other
+                    continue
+                narrow: set[int] | None = None
+                if regions:
+                    allowed = {id(o) for r in regions for o in by_region.get((place, r), ())} | {
+                        id(o) for o in no_region.get(place, ())
+                    }
+                    narrow = allowed if narrow is None else (narrow & allowed)
+                if gids and not skip_global:
+                    allowed = {id(o) for g in gids for o in by_global.get((place, g), ())} | {
+                        id(o) for o in no_global.get(place, ())
+                    }
+                    narrow = allowed if narrow is None else (narrow & allowed)
+                place_tools = by_tool.get(place, {})
+                for tool, sig in tool_sigs.items():
+                    if tool in place_tools:
+                        same_tool_all = place_tools[tool]
+                        same_tool_match = {id(o) for o in by_tool_sig.get((place, tool, sig), ())}
+                        if narrow is None:
+                            narrow = ({id(o) for o in group} - same_tool_all) | same_tool_match
+                        else:
+                            narrow = (narrow - same_tool_all) | (narrow & same_tool_match)
+                if narrow is None:
+                    for other in group:
+                        candidates[id(other)] = other
                 else:
-                    nearby.append(group)
-            # The same pair can share a thousand hosts: compare it once.
-            candidates = {id(other): other for group in nearby if len(group) <= 50 for other in group}
+                    for oid in narrow:
+                        candidates[oid] = by_obj[oid]
             return any(_related(f, other, merge_packages) and (not same_site or _same_site(f, other))
                        for other in candidates.values())
 
         return {id(f) for f in items if has_partner(f)}
 
+    excluded_list = list(excluded)
     # Findings with an exact partner count too: when one URL of a host is fixed, the rest can be
     # merged with the same finding of another host, and that one has a partner already.
-    still_there = partners(gone, added) | partners(gone, findings) | partners(gone, list(excluded), same_site=True)
+    still_there = partners(gone, added) | partners(gone, findings) | partners(gone, excluded_list, same_site=True)
     unmatched = {id(f) for f in added} - partners(added, gone) - partners(added, previous)
     # The rest once more, only among each other: the same code in another folder, a new image build.
     old_rest = [(f, _portable(f)) for f in gone if id(f) not in still_there]
@@ -426,6 +619,39 @@ def compare_baseline(
     still_there |= {id(f) for f, copy in old_rest if id(copy) in paired}
     unmatched -= {id(f) for f, copy in new_rest if id(copy) in paired}
 
+    def recognized(items: list[Finding], others: list[Finding]) -> set[int]:
+        """The items that are among the others by any of the rules above, whatever the host."""
+        by_id: dict[object, list[Finding]] = {}
+        for other in others:
+            by_id.setdefault(key(other), []).append(other)
+        copies = [_portable(f) for f in items]
+        moved = partners(copies, [_portable(f) for f in others])
+        return partners(items, others) | {
+            id(f) for f, copy in zip(items, copies, strict=True)
+            if id(copy) in moved or any(same(f, other) for other in by_id.get(key(f), ()))
+        }
+
+    def without(items: list[Finding], ids: set[int]) -> list[Finding]:
+        return [f for f in items if id(f) not in ids]
+
+    # Triaged findings pair up with each other first, on the same host before any other. Only what
+    # is left can explain an open finding of the other run: a finding that is accepted on one host
+    # says nothing about the same one that was open on the next.
+    now = list(triaged)
+    still_there |= partners(gone, now, same_site=True)
+    unmatched -= partners(added, known_triaged, same_site=True)
+    now, earlier = (without(now, partners(now, known_triaged, same_site=True)),
+                   without(known_triaged, partners(known_triaged, now, same_site=True)))
+    now, earlier = without(now, recognized(now, earlier)), without(earlier, recognized(earlier, now))
+    still_there |= recognized(without(gone, still_there), now)
+    earlier = without(
+        earlier,
+        partners(earlier, findings, same_site=True) | partners(earlier, excluded_list, same_site=True),
+    )
+    open_again = [f for f in added if id(f) in unmatched]
+    unmatched -= recognized(open_again, earlier)
+    earlier = without(earlier, recognized(earlier, open_again))
+
     for finding in findings:
         if id(finding) not in unmatched:
             finding.status = "unchanged"
@@ -433,6 +659,9 @@ def compare_baseline(
             finding.status = "new"
         else:
             finding.status = None
+    if scope is not None:
+        fixed = {id(f) for f in gone} - still_there
+        scope.host_changes = _host_changes(findings, [*triaged, *excluded_list], without(previous, fixed), known_triaged, merge_packages)
     if not complete or not may_resolve:
         return []
     resolved = []
@@ -440,4 +669,7 @@ def compare_baseline(
         if id(finding) not in still_there:
             finding.status = "resolved"
             resolved.append(finding)
+    # A false positive that no scanner reports any more was never a problem to resolve.
+    resolved += [f.model_copy(update={"status": "resolved", "triage": None}) for f in earlier
+                 if f.triage and f.triage.status != "false_positive"]
     return resolved

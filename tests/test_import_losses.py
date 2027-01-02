@@ -195,3 +195,35 @@ def test_empty_file(tmp_path):
     assert engine.process_file(path, "nuclei") == []
     with pytest.raises(ValueError, match="is empty"):
         engine.process_file(path, "auto")
+
+
+@pytest.mark.parametrize("suffix", [".json", ".xml"])
+def test_empty_non_jsonl_file_still_errors_under_auto(tmp_path, suffix):
+    path = tmp_path / f"empty{suffix}"
+    path.write_text(" \n ", encoding="utf-8")
+    with pytest.raises(ValueError, match="is empty"):
+        ScanfuseEngine(str(tmp_path / "out")).process_file(str(path), "auto")
+
+
+def test_empty_jsonl_auto_detects_as_zero_nuclei_findings(tmp_path):
+    from typer.testing import CliRunner
+
+    from scanfuse.cli import app
+
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("\n", encoding="utf-8")
+    out = tmp_path / "out"
+    result = CliRunner().invoke(app, [str(empty), "--format-out", "json", "-o", str(out)])
+    assert result.exit_code == 0, result.output
+    data = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    assert data["complete"] is True
+    assert data["findings"] == []
+    assert data["scope"]["scanner_families"] == ["nuclei"]
+    assert any("empty .jsonl file" in note for note in data["notes"])
+
+
+def test_jsonl_with_over_64k_leading_whitespace_before_data_is_not_auto_empty(tmp_path):
+    path = tmp_path / "padded.jsonl"
+    path.write_text(" " * 70_000 + '{"other": 1}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="is empty"):
+        ScanfuseEngine(str(tmp_path / "out")).process_file(str(path), "auto")

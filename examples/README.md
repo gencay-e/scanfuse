@@ -9,7 +9,7 @@ scanfuse nmap_output_v7.12.xml zaproxy-demo-site_1.4.0.1.xml juice_shop-trivy-re
   -o ../../../examples/sample-report --min-severity Medium --replace
 ```
 
-Running this command parses 206 raw findings, merges them into 163 unique findings, and exports the 50 findings rated Medium or higher into `examples/sample-report/`:
+Running this command parses 206 raw findings, merges them into 163 unique findings, and keeps the 50 rated Medium or higher. The report groups repeated findings, so `examples/sample-report/` has 39 finding pages:
 
 * `report.html`: self-contained HTML report with a hash-based Content-Security-Policy, search, severity filtering, and light/dark themes.
 * `index.md`: executive summary, risk matrix, findings overview, and affected hosts.

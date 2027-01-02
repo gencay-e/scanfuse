@@ -477,18 +477,24 @@ def test_location_is_in_index_html_search_and_csv(tmp_path):
                 observations=[Observation(host="10.0.0.1", location="/demo/a_b.php", source_tool="zap")]),
         Finding(title="CSRF", severity="Medium", description="d", source_tool="zap",
                 observations=[Observation(host="10.0.0.1", location="/other.php", source_tool="zap")]),
+        Finding(title="XSS", severity="High", description="d", source_tool="zap",
+                observations=[Observation(host="10.0.0.1", location="/demo/a_b.php", source_tool="zap")]),
         Finding(title="No place", severity="Low", description="d", source_tool="zap"),
     ]
     engine = ScanfuseEngine(str(tmp_path / "out"))
     engine.export_findings(findings)
     index = (tmp_path / "out" / "index.md").read_text(encoding="utf-8")
-    assert "(csrf.md) at /demo/a\\_b.php (Source" in index
+    assert "(xss.md) at /demo/a\\_b.php (Source" in index
+    assert "(csrf.md) at 2 locations (Source" in index
     assert "(no-place.md) (Source" in index
+    assert "Total Findings: 3 (4 occurrences)" in index
     page = (tmp_path / "out" / "report.html").read_text(encoding="utf-8")
-    assert 'data-title="csrf 10.0.0.1 /other.php"' in page
+    assert 'data-title="csrf 10.0.0.1 /demo/a_b.php 10.0.0.1 /other.php"' in page
     assert "Search by title, host, location or ID..." in page
     engine.export_csv(findings, excel=True)
     with (tmp_path / "out" / "report.csv").open(newline="", encoding="utf-8-sig") as stream:
         rows = list(csv.reader(stream, delimiter=";"))
     assert "Affected" in rows[0]
-    assert [r[rows[0].index("Affected")] for r in rows[1:]] == ["10.0.0.1 /demo/a_b.php", "10.0.0.1 /other.php", ""]
+    assert [r[rows[0].index("Affected")] for r in rows[1:]] == [
+        "10.0.0.1 /demo/a_b.php", "10.0.0.1 /other.php", "10.0.0.1 /demo/a_b.php", "",
+    ]

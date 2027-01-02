@@ -32,7 +32,7 @@ Strict-Transport-Security: max-age=&lt;seconds&gt;[; includeSubDomains]
 The parameter max-age gives the time frame for requirement of HTTPS in seconds and should be chosen quite high, e.g. several months.            A value below 7776000 is considered as too low by this scanner check.             The flag includeSubDomains defines that the policy applies also for sub domains of the sender of the response.
 
 ## Hosts
-- 127.0.0.1 (127.0.0.1)
+- 127.0.0.1
 
 
 ## Evidence

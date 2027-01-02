@@ -25,8 +25,11 @@ def _other_info(text: str) -> str:
 
 
 def _is_ip(value: str) -> bool:
+    text = value.strip()
+    if text.startswith("[") and text.endswith("]") and ":" in text:
+        text = text[1:-1]
     try:
-        ipaddress.ip_address(value.strip())
+        ipaddress.ip_address(text)
         return True
     except (ValueError, AttributeError):
         return False
@@ -74,6 +77,7 @@ def _instance_text(elem: ET.Element) -> str:
 class ZapParser(BaseParser):
     def parse(self, file_path: str) -> list[Finding]:
         findings = []
+        stopped_reasons: list[str] = []
         try:
             context = iter(defused_et.iterparse(file_path, events=("start", "end")))
 
@@ -82,6 +86,8 @@ class ZapParser(BaseParser):
             except StopIteration:
                 raise ValueError("Empty XML file")
 
+            if "}" in root.tag:
+                root.tag = root.tag.rsplit("}", 1)[-1]
             if root.tag != "OWASPZAPReport":
                 raise ValueError("Not a valid ZAP XML file (missing <OWASPZAPReport> root tag)")
 
@@ -92,18 +98,24 @@ class ZapParser(BaseParser):
                 "3": "High"
             }
 
-            stopped = None
             for event, site_elem in context:
+                if event == "start" and "}" in site_elem.tag:
+                    site_elem.tag = site_elem.tag.rsplit("}", 1)[-1]
                 if event == "end" and site_elem.tag == "stoppingInsight":
                     reason = " ".join((site_elem.findtext("description") or site_elem.findtext("reason") or "").split())
-                    stopped = f"ZAP stopped the scan early: {reason or 'no reason given'}"
+                    stopped_reasons.append(reason or "no reason given")
                 if event == "end" and site_elem.tag == "site":
-                    host_val = site_elem.get("host", "unknown")
-                    port_raw = site_elem.get("port")
-                    port = f"{port_raw}/tcp" if port_raw and port_raw != "0" else None
+                    host_val = (site_elem.get("host") or "unknown").strip()
+                    port_raw = (site_elem.get("port") or "").strip()
+                    port = (
+                        f"{int(port_raw)}/tcp"
+                        if port_raw.isascii() and port_raw.isdigit() and len(port_raw) <= 5 and 1 <= int(port_raw) <= 65535
+                        else None
+                    )
                     if _is_ip(host_val):
-                        host_model = Host(ip=host_val)
-                    elif host_val and host_val != "unknown":
+                        bare_ip = host_val[1:-1] if host_val.startswith("[") and host_val.endswith("]") else host_val
+                        host_model = Host(ip=bare_ip)
+                    elif host_val and host_val.lower() != "unknown":
                         host_model = Host(ip="unknown", hostname=host_val)
                     else:
                         host_model = Host(ip="unknown")
@@ -119,15 +131,17 @@ class ZapParser(BaseParser):
                         name = html_to_text(
                             alert_elem.findtext("name") or alert_elem.findtext("alert") or ""
                         ) or "Unknown Vulnerability"
-                        riskcode = alert_elem.findtext("riskcode", default="0")
+                        riskcode = alert_elem.findtext("riskcode", default="0").strip()
                         severity = risk_map.get(riskcode, "Info")
 
                         desc = html_to_text(alert_elem.findtext("desc", default=""))
-                        false_positive = alert_elem.findtext("confidence", default="").strip() == "0"
+                        conf = alert_elem.findtext("confidence", default="").strip()
+                        rel = alert_elem.findtext("reliability", default="").strip()
+                        false_positive = conf == "0" or (not conf and rel == "0")
                         if false_positive:
                             severity = "Info"
                         solution = html_to_text(alert_elem.findtext("solution", default=""))
-                        reference_text = alert_elem.findtext("reference", default="")
+                        reference_text = html.unescape(alert_elem.findtext("reference", default=""))
 
                         evidence_list = []
                         if false_positive:
@@ -142,6 +156,8 @@ class ZapParser(BaseParser):
                         instances_elem = alert_elem.find("instances")
                         if instances_elem is not None:
                             instances = instances_elem.findall("instance")
+                            if not instances and alert_elem.findtext("uri", default="").strip():
+                                instances = [alert_elem]
                         else:
                             # ZAP 1.x: uri, param and attack are children of the alert itself.
                             instances = [alert_elem]
@@ -162,7 +178,7 @@ class ZapParser(BaseParser):
                         identifiers = clean_ids(
                             f"zap-plugin:{plugin_id}" if plugin_id else None,
                             cwe_id(alert_elem.findtext("cweid", default="")),
-                            f"WASC-{wasc}" if wasc.isdigit() and int(wasc) > 0 else None,
+                            f"WASC-{int(wasc)}" if wasc.isascii() and wasc.isdigit() and len(wasc) <= 5 and int(wasc) > 0 else None,
                             cve_ids(reference_text),
                         )
 
@@ -184,6 +200,10 @@ class ZapParser(BaseParser):
                     site_elem.clear()
                     root.clear()
 
+            stopped = (
+                f"ZAP stopped the scan early: {'; '.join(dict.fromkeys(stopped_reasons))}"
+                if stopped_reasons else None
+            )
             if stopped and findings:
                 raise PartialImportError(stopped, findings)
             if stopped:
@@ -191,6 +211,8 @@ class ZapParser(BaseParser):
 
         except ET.ParseError as e:
             message = f"Invalid XML in {file_path}: {e}"
+            if stopped_reasons:
+                message += f"; ZAP stopped the scan early: {'; '.join(dict.fromkeys(stopped_reasons))}"
             if findings:
                 raise PartialImportError(message, findings) from e
             raise ValueError(message) from e

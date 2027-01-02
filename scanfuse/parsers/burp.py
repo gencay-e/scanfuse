@@ -1,5 +1,7 @@
 import base64
 import binascii
+import html
+import ipaddress
 import re
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
@@ -16,13 +18,14 @@ from scanfuse.parsers.base import (
     extract_urls,
     html_to_text,
 )
+from scanfuse.parsers.nuclei import split_endpoint
 
 
 def _request_method(attribute: str | None, request: str) -> str | None:
     """HTTP method of a request: the `method` attribute, else the first word of the request line."""
     if attribute and attribute.strip():
         return attribute.strip().upper()
-    match = re.match(r"\s*([A-Za-z]+) \S+ HTTP/", request)
+    match = re.match(r"\s*([A-Za-z][A-Za-z0-9-]*) \S+ HTTP/", request)
     return match.group(1).upper() if match else None
 
 
@@ -58,48 +61,66 @@ class BurpParser(BaseParser):
             except StopIteration:
                 raise ValueError("Empty XML file")
 
+            if "}" in root.tag:
+                root.tag = root.tag.rsplit("}", 1)[-1]
             if root.tag != "issues":
                 raise ValueError("Not a valid Burp XML file (missing <issues> root tag)")
 
             for event, issue_elem in context:
+                if event == "start" and "}" in issue_elem.tag:
+                    issue_elem.tag = issue_elem.tag.rsplit("}", 1)[-1]
                 if event == "end" and issue_elem.tag == "issue":
                     name = html_to_text(issue_elem.findtext("name", default="")) or "Unknown Vulnerability"
-                    severity_raw = issue_elem.findtext("severity", default="Information")
+                    severity_raw = issue_elem.findtext("severity", default="Information").strip()
 
                     # Map Burp severity to Finding severity model
                     severity_map = {
-                        "Critical": "Critical",
-                        "High": "High",
-                        "Medium": "Medium",
-                        "Low": "Low",
-                        "Information": "Info",
-                        "False positive": "Info"
+                        "critical": "Critical",
+                        "high": "High",
+                        "medium": "Medium",
+                        "low": "Low",
+                        "information": "Info",
+                        "false positive": "Info",
                     }
-                    severity = severity_map.get(severity_raw, "Info")
+                    severity = severity_map.get(severity_raw.lower(), "Info")
 
                     host_elem = issue_elem.find("host")
-                    ip = (host_elem.get("ip") or "unknown") if host_elem is not None else "unknown"
+                    ip = ((host_elem.get("ip") or "").strip() if host_elem is not None else "") or "unknown"
                     host_value = host_elem.text.strip() if host_elem is not None and host_elem.text else None
                     hostname = host_value
+                    port = None
                     if host_value:
+                        if "://" in host_value:
+                            try:
+                                parsed_host = urlsplit(host_value)
+                                if parsed_host.scheme in {"http", "https"} and parsed_host.hostname:
+                                    hostname = parsed_host.hostname
+                                    try:
+                                        raw_port = parsed_host.port
+                                        if raw_port is not None:
+                                            port = f"{raw_port}/tcp" if 1 <= raw_port <= 65535 else None
+                                        elif parsed_host.scheme == "https":
+                                            port = "443/tcp"
+                                        elif parsed_host.scheme == "http":
+                                            port = "80/tcp"
+                                    except (ValueError, TypeError):
+                                        port = None
+                            except ValueError:
+                                pass
+                        else:
+                            ep_host, ep_port, _ = split_endpoint(host_value)
+                            if ep_host:
+                                hostname = ep_host
+                            if ep_port is not None:
+                                port = f"{ep_port}/tcp"
+                    if ip.lower() == "unknown" and hostname:
+                        bare = hostname[1:-1] if hostname.startswith("[") and hostname.endswith("]") else hostname
                         try:
-                            parsed_host = urlsplit(host_value)
-                            if parsed_host.scheme in {"http", "https"} and parsed_host.hostname:
-                                hostname = parsed_host.hostname
+                            ipaddress.ip_address(bare)
+                            ip = bare
+                            hostname = None
                         except ValueError:
                             pass
-                    port = None
-                    if hostname:
-                        try:
-                            u = urlsplit(host_value or hostname)
-                            if u.port:
-                                port = f"{u.port}/tcp"
-                            elif u.scheme == "https":
-                                port = "443/tcp"
-                            elif u.scheme == "http":
-                                port = "80/tcp"
-                        except (ValueError, TypeError):
-                            port = None
                     host_model = Host(ip=ip, hostname=hostname)
 
                     # Burp writes HTML into these fields. scanfuse keeps the text.
@@ -122,7 +143,7 @@ class BurpParser(BaseParser):
                     location = issue_elem.findtext("location", default="").strip()
                     confidence = issue_elem.findtext("confidence", default="").strip()
                     meta = []
-                    if severity_raw == "False positive":
+                    if severity_raw.lower() == "false positive":
                         meta.append(f"Marked as a false positive in Burp: {location or path or 'no path given'}")
                     if meta or confidence or (location and location != path):
                         if confidence:
@@ -172,8 +193,8 @@ class BurpParser(BaseParser):
                                 evidence_list.append(Evidence(type="burp-details", data=f"{tag}:\n{text}"))
 
                     type_id = issue_elem.findtext("type", default="").strip()
-                    references_html = issue_elem.findtext("references", default="")
-                    classifications = issue_elem.findtext("vulnerabilityClassifications", default="")
+                    references_html = html.unescape(issue_elem.findtext("references", default=""))
+                    classifications = html.unescape(issue_elem.findtext("vulnerabilityClassifications", default=""))
                     identifiers = clean_ids(
                         f"burp-type:{type_id}" if type_id else None,
                         cwe_ids_from_text(classifications, references_html),

@@ -10,9 +10,6 @@
 
 </div>
 
-> [!NOTE]
-> This page describes version 1.6.0, planned for early January 2027. PyPI still has 1.5.0, without Word export, CSV import, your own findings, accepted risks, the cover, German reports, and severity colors in `report.html`. For 1.5.0, see its [README](https://github.com/gencay-e/scanfuse/blob/v1.5.0/README.md).
-
 **Many scans, one pentest report.** scanfuse reads the files of your scanners, merges duplicate findings, adds the ones you found by hand, and writes a report you can send. It runs on your machine and makes no network requests.
 
 ```bash
@@ -38,7 +35,7 @@ scanfuse nmap.xml nuclei.json zap.xml -o report   # then open report/report.html
 
 <img alt="Findings overview in the HTML report: a list of findings with severity, title, location, source tool and number of hosts" src="https://raw.githubusercontent.com/gencay-e/scanfuse/main/docs/images/report-summary.png" width="900">
 
-The images show public sample scans with a made-up client and one made-up finding. A complete sample report is in [examples/](https://github.com/gencay-e/scanfuse/tree/main/examples): read [index.md](https://github.com/gencay-e/scanfuse/blob/main/examples/sample-report/index.md) on GitHub, or save [report.html](https://github.com/gencay-e/scanfuse/raw/main/examples/sample-report/report.html) and open it in a browser.
+The images show public sample scans with one made-up finding and one made-up accepted risk. A complete sample report is in [examples/](https://github.com/gencay-e/scanfuse/tree/main/examples): read [index.md](https://github.com/gencay-e/scanfuse/blob/main/examples/sample-report/index.md) on GitHub, or save [report.html](https://github.com/gencay-e/scanfuse/raw/main/examples/sample-report/report.html) and open it in a browser.
 
 ## Install
 
@@ -95,7 +92,7 @@ triage:
 ## Good to know
 
 * Two tools that name the same problem differently stay two findings. For Trivy and Grype, `--merge-packages` joins them.
-* If a file cannot be read, scanfuse says so, marks the report as incomplete, and exits with code 1.
+* If a file cannot be read, scanfuse says so, marks the report as incomplete, and exits with code 1. If the other files have no findings either, it usually writes no report. [Exit codes](https://github.com/gencay-e/scanfuse/blob/main/docs/reference.md#incomplete-runs-and-exit-codes)
 * An existing report is only overwritten with `--replace`.
 * Keep the scanner files. [Some fields](https://github.com/gencay-e/scanfuse/blob/main/docs/reference.md#what-is-not-imported) are not imported.
 
@@ -109,7 +106,7 @@ triage:
 ## Limits and security
 
 * scanfuse treats scanner files as untrusted. Text from a scan cannot run code in the report or load anything from the internet, but its links stay clickable.
-* For scans with thousands of findings, use HTML, JSON, or CSV. Large PDF files take long.
+* For scans with thousands of findings, use JSON or CSV. HTML, PDF, and Word reports take much longer.
 * Every release is tested on Linux, Windows, and macOS with Python 3.12 to 3.14. The standalone programs are not code-signed; check them against `SHA256SUMS`.
 
 ## Contributing and License

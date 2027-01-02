@@ -30,7 +30,7 @@ How it measures:
 Regression gate:
     --max-seconds and --max-mb are limits for every single run of a size up to 10,000. The
     defaults are about three times the values measured on the reference machine (see
-    README.md, section Performance) and leave room for slower CI runners. Runs with 100,000
+    docs/development.md, section Performance) and leave room for slower CI runners. Runs with 100,000
     findings (--large) are only checked against limits given explicitly on the command line.
     Pass 0 to switch a limit off. The exit code is 1 if a limit is exceeded or an output check
     fails, otherwise 0.
@@ -53,7 +53,7 @@ DEFAULT_SIZES = (1_000, 10_000)
 LARGE_SIZE = 100_000
 FORMATS = ("json", "csv", "markdown", "sarif", "pdf")
 # About three times the slowest run (2.75 s) and the highest peak (253 MiB) measured for
-# 10,000 findings (JSON and CSV) on the reference machine. See README.md, section Performance.
+# 10,000 findings (JSON and CSV) on the reference machine. See docs/development.md, section Performance.
 DEFAULT_MAX_SECONDS = 9.0
 DEFAULT_MAX_MB = 760.0
 SEVERITIES = ("info", "low", "medium", "high", "critical")

@@ -85,6 +85,19 @@ def test_packaged_distinct_port_findings_remain_separate(tmp_path):
     ]
 
 
+def test_packaged_word_report_with_cover_and_manual_findings(tmp_path):
+    (tmp_path / "own.yaml").write_text(
+        "findings:\n  - {title: By hand, severity: High, description: D, hosts: 192.0.2.1}\n", encoding="utf-8")
+    from PIL import Image
+    Image.new("RGB", (20, 10)).save(tmp_path / "logo.png")
+    (tmp_path / "rules.yaml").write_text("report: {title: Cover, logo: logo.png}\n", encoding="utf-8")
+    for fmt in ("docx", "pdf", "markdown"):
+        run_exe(tmp_path, ["own.yaml", "-c", "rules.yaml", "--format-out", fmt, "-o", fmt])
+    import docx
+    document = docx.Document(str(tmp_path / "docx" / "report.docx"))
+    assert {"Cover", "By hand"} <= {paragraph.text for paragraph in document.paragraphs}
+
+
 def test_packaged_csv_neutralizes_formula_prefix(tmp_path):
     source = tmp_path / "scan.json"
     source.write_text(json.dumps({"info": {"name": "=1+1"}, "ip": "\n=1+1"}), encoding="utf-8")

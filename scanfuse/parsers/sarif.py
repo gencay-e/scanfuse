@@ -6,7 +6,15 @@ from urllib.parse import urljoin, urlsplit
 
 from pydantic import ValidationError
 
-from scanfuse.models import Evidence, Finding, Host, LogicalLocation, Observation, PhysicalLocation
+from scanfuse.models import (
+    Evidence,
+    Finding,
+    Host,
+    LogicalLocation,
+    Observation,
+    PhysicalLocation,
+    Triage,
+)
 from scanfuse.parsers.base import (
     BaseParser,
     PartialImportError,
@@ -14,8 +22,10 @@ from scanfuse.parsers.base import (
     clean_ids,
     clean_text,
     cve_ids,
+    cwe_id,
     cwe_ids_from_text,
     extract_urls,
+    path_to_uri,
     positive_int,
 )
 from scanfuse.parsers.nuclei import split_endpoint
@@ -27,7 +37,7 @@ class SarifParser(BaseParser):
     def parse(self, file_path: str) -> list[Finding]:
         try:
             data = json.loads(Path(file_path).read_text(encoding="utf-8-sig"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
             raise ValueError(f"Invalid SARIF file {file_path}: {exc}") from exc
 
         if not isinstance(data, dict) or data.get("version") != "2.1.0":
@@ -93,24 +103,17 @@ class SarifParser(BaseParser):
             if "results" in run and raw_results is not None and not isinstance(raw_results, list):
                 parse_errors.append("SARIF run 'results' must be a list")
                 continue
+            # SARIF 2.1.0, 3.14.23: an empty list means that nothing was found, null or no list that nobody looked.
+            if raw_results is None:
+                parse_errors.append("SARIF run has no results: the tool did not determine any")
+            if as_dict(run.get("externalPropertyFileReferences")).get("results"):
+                parse_errors.append("SARIF run keeps results in external files, which are not read")
             results = raw_results if isinstance(raw_results, list) else []
             for result in results:
                 if not isinstance(result, dict):
                     parse_errors.append("SARIF result entry must be an object")
                     continue
-                properties = as_dict(result.get("properties"))
-                if source_tool == "scanfuse" and "scanfuse-finding-version" in properties:
-                    if properties["scanfuse-finding-version"] != 1:
-                        parse_errors.append("Unsupported scanfuse SARIF finding version")
-                        continue
-                    try:
-                        findings.append(Finding.model_validate(properties))
-                    except ValidationError as exc:
-                        parse_errors.append(f"Invalid scanfuse SARIF finding: {exc}")
-                    continue
                 kind = str(result.get("kind") or "").strip().lower()
-                if kind in {"pass", "notapplicable"}:
-                    continue
                 baseline_state = str(result.get("baselineState") or "").strip().lower()
                 status_map: dict[str, Literal["new", "unchanged", "resolved"]] = {
                     "absent": "resolved",
@@ -118,6 +121,34 @@ class SarifParser(BaseParser):
                     "unchanged": "unchanged",
                     "updated": "unchanged",
                 }
+                properties = as_dict(result.get("properties"))
+                if source_tool == "scanfuse" and "scanfuse-finding-version" in properties:
+                    version = properties["scanfuse-finding-version"]
+                    if type(version) is not int or version != 1:
+                        parse_errors.append("Unsupported scanfuse SARIF finding version")
+                        continue
+                    if kind in {"pass", "notapplicable"}:
+                        continue
+                    try:
+                        finding = Finding.model_validate(properties)
+                    except ValidationError as exc:
+                        parse_errors.append(f"Invalid scanfuse SARIF finding: {exc}")
+                        continue
+                    if baseline_state in status_map:
+                        finding.status = status_map[baseline_state]
+                    if finding.status == "resolved":
+                        finding.triage = None
+                    elif isinstance(result.get("suppressions"), list):
+                        sup = _suppression(result)
+                        if sup is not None:
+                            if finding.triage is None:
+                                finding.triage = sup
+                        else:
+                            finding.triage = None
+                    findings.append(finding)
+                    continue
+                if kind in {"pass", "notapplicable"}:
+                    continue
                 finding_status: Literal["new", "unchanged", "resolved"] | None = status_map.get(baseline_state)
 
                 rule_ref = as_dict(result.get("rule"))
@@ -202,7 +233,7 @@ class SarifParser(BaseParser):
                 properties = as_dict(result.get("properties"))
                 rule_properties = as_dict(rule.get("properties"))
                 score_value = properties.get("security-severity")
-                if score_value is None:
+                if self._score(score_value) is None:
                     score_value = rule_properties.get("security-severity")
                 severity = self._severity(score_value, level)
                 declared_severity = properties.get("scanfuse-severity")
@@ -214,16 +245,26 @@ class SarifParser(BaseParser):
                     cvss_raw = rule_properties.get("cvss")
                 cvss_vector = None
                 if isinstance(cvss_raw, str):
-                    cvss_vector = cvss_raw
+                    cvss_vector = cvss_raw.strip() or None
                 elif isinstance(cvss_raw, dict):
-                    vector = cvss_raw.get("vector")
-                    cvss_vector = vector if isinstance(vector, str) else None
+                    vector = cvss_raw.get("vector") or cvss_raw.get("vectorString")
+                    obj_vector = vector.strip() or None if isinstance(vector, str) else None
+                    obj_score = self._score(cvss_raw.get("baseScore"))
+                    if score is None or obj_score is None or obj_score == score:
+                        cvss_vector = obj_vector
+                    if score is None:
+                        score = obj_score
                 elif isinstance(cvss_raw, list) and cvss_raw:
                     if isinstance(cvss_raw[0], dict):
-                        vector = cvss_raw[0].get("vector")
-                        cvss_vector = vector if isinstance(vector, str) else None
+                        vector = cvss_raw[0].get("vector") or cvss_raw[0].get("vectorString")
+                        obj_vector = vector.strip() or None if isinstance(vector, str) else None
+                        obj_score = self._score(cvss_raw[0].get("baseScore"))
+                        if score is None or obj_score is None or obj_score == score:
+                            cvss_vector = obj_vector
+                        if score is None:
+                            score = obj_score
                     elif isinstance(cvss_raw[0], str):
-                        cvss_vector = cvss_raw[0]
+                        cvss_vector = cvss_raw[0].strip() or None
                 locations = result.get("locations")
                 if not isinstance(locations, list):
                     locations = []
@@ -261,10 +302,18 @@ class SarifParser(BaseParser):
                             parse_errors.append(str(exc))
                         is_file_target = False
                         hostname = None
-                    if hostname and not any(h.ip == hostname for h in hosts):
-                        hosts.append(Host(ip=hostname))
+                    url_port: int | None = None
+                    if not is_file_target and hostname:
+                        try:
+                            raw_url_port = parsed.port
+                            if raw_url_port is not None and 1 <= raw_url_port <= 65535:
+                                url_port = raw_url_port
+                        except ValueError:
+                            url_port = None
+                    if hostname and not any(h.ip == hostname and h.port == url_port for h in hosts):
+                        hosts.append(Host(ip=hostname, port=url_port))
                     region = as_dict(physical.get("region"))
-                    start_line = region.get("startLine")
+                    start_line = positive_int(region.get("startLine"))
                     physical_location = None
                     if uri and not hostname and is_file_target:
                         physical_location = self._physical_location(
@@ -349,7 +398,17 @@ class SarifParser(BaseParser):
                     "\n".join(str(ref) for ref in reference_values),
                 )
                 identifiers = clean_ids(rule_id)
-                identifiers.extend(clean_ids(rule_properties.get("cwe")))
+                for raw_cwe in (rule_properties.get("cwe"), properties.get("cwe")):
+                    cwe_items = raw_cwe if isinstance(raw_cwe, list) else [raw_cwe]
+                    for item in cwe_items:
+                        if isinstance(item, (str, int)) and not isinstance(item, bool):
+                            normalized = cwe_id(item)
+                            if normalized and normalized not in identifiers:
+                                identifiers.append(normalized)
+                            else:
+                                for parsed_cwe in cwe_ids_from_text(item):
+                                    if parsed_cwe not in identifiers:
+                                        identifiers.append(parsed_cwe)
                 # CodeQL ("external/cwe/cwe-079"), Semgrep ("CWE-79: ...") and others name CWE and CVE
                 # ids in the tags, and container scanners a CVE inside the rule id.
                 tags = [tag for source in (rule_properties, as_dict(result.get("properties")))
@@ -378,6 +437,7 @@ class SarifParser(BaseParser):
                     identifiers=identifiers,
                     references=references,
                     observations=observations,
+                    triage=_suppression(result) if finding_status != "resolved" else None,
                 ))
         if parse_errors:
             raise PartialImportError("; ".join(dict.fromkeys(parse_errors)), findings)
@@ -504,7 +564,7 @@ class SarifParser(BaseParser):
             seen.add(base_id)
             artifact = as_dict(bases.get(base_id))
             base_uri = artifact.get("uri")
-            if not artifact:
+            if not artifact or "uri" not in artifact or base_uri is None:
                 # A producer may leave base URIs for the consumer to configure.
                 uri = f"{base_id}:{uri}"
                 if relative_uris:
@@ -514,6 +574,8 @@ class SarifParser(BaseParser):
                 raise ValueError(f"Invalid SARIF URI base: {base_id!r}")
             relative_uris.append(uri)
             uri = base_uri
+        if re.match(r"^[A-Za-z]:[/\\]", uri):
+            uri = path_to_uri(uri) or uri
         for relative_uri in reversed(relative_uris):
             uri = urljoin(uri, relative_uri)
         return uri
@@ -540,3 +602,19 @@ class SarifParser(BaseParser):
                 return "Low"
             return "Info"
         return {"error": "High", "warning": "Medium", "note": "Low", "none": "Info"}.get(level, "Medium")
+
+
+def _suppression(result: dict) -> Triage | None:
+    """Set if every SARIF suppression entry is accepted or has no status. A finding with a
+    suppression that is under review or rejected stays open."""
+    suppressions = result.get("suppressions")
+    if not isinstance(suppressions, list) or not suppressions:
+        return None
+    if not all(isinstance(entry, dict) and entry.get("status") in (None, "accepted") for entry in suppressions):
+        return None
+    reasons = [text for entry in suppressions
+               if isinstance(text := entry.get("justification"), str) and (text := text.strip())]
+    if not reasons:
+        in_source = any(entry.get("kind") == "inSource" for entry in suppressions)
+        reasons = ["Suppressed in the source code." if in_source else "Suppressed in the scan file."]
+    return Triage(status="suppressed", reason="; ".join(dict.fromkeys(reasons)))

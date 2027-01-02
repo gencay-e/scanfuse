@@ -14,7 +14,7 @@ from pathlib import Path
 def runtime_requirements(name: str) -> list[str]:
     result = []
     for req in md.requires(name) or []:
-        if "extra ==" in req:
+        if re.search(r"\bextra\s*==", req):
             continue
         marker = req.split(";", 1)[1] if ";" in req else ""
         if marker and "sys_platform" in marker:

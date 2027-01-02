@@ -1,52 +1,77 @@
-# Pentest Report Summary
+# {{ (info.title if info and info.title else t.summary_title) | singleline | md }}
+{% if info and info.has_cover %}
+{% for label, text in info.details(t) -%}
+**{{ label }}**: {{ text | singleline | md }}
 
-## Import status
+{% endfor -%}
+{% if info.scope -%}
+**{{ t.scope_label }}**:
+
+{% for entry in info.scope -%}
+- {{ entry | singleline | md }}
+{% endfor %}
+{% endif -%}
+{% if info.summary -%}
+## {{ t.summary_heading }}
+{{ info.summary | mdtext }}
+{% endif -%}
+{% endif %}
+## {{ t.import_status_heading }}
 {% if complete -%}
-Complete. All inputs were read.
+{{ t.import_complete_text }}
 {% else -%}
-**INCOMPLETE.** {{ errors|length }} input problem(s). The findings below come only from inputs that could be read.
+{{ t.import_incomplete_prefix }} {{ t.import_incomplete_body.format(count=errors|length) }}
 
 {% for e in errors -%}
 - {{ e.file | singleline | md }}: {{ e.message | singleline | md }}
 {% endfor -%}
+{% endif %}{% if notes %}
+
+## {{ t.notes_heading }}
+{% for note in notes -%}
+- {{ note | singleline | md }}
+{% endfor -%}
 {% endif %}{% if filters %}
 
-## Filters
+## {{ t.filters_heading }}
 {{ filters | md }}
 {% endif %}{% if baseline_comparison %}
 
-## Retest comparison
+## {{ t.retest_comparison_heading }}
 {{ baseline_comparison.note | md }}
 {% endif %}
 
-## Executive Summary
-Total Findings: {{ findings|length }}
+## {{ t.executive_summary_heading }}
+{{ t.total_findings_label }}: {{ findings|length }}{% if raw_finding_count and raw_finding_count != findings|length %} ({{ t.occurrences_template.format(count=raw_finding_count) }}){% endif %}
+{% if retest_rows %}
 
-### Risk Matrix
-| Severity | Count |
+### {{ t.retest_overview_heading }}
+| {{ t.status_col }} | {{ t.count_col }} |
+|--------|-------|
+{% for label, count in retest_rows -%}
+| {{ label | md }} | {{ count }} |
+{% endfor -%}
+{% endif %}
+
+### {{ t.risk_matrix_heading }}
+| {{ t.severity_col }} | {{ t.count_col }} |
 |----------|-------|
-| Critical | {{ findings|selectattr('severity', 'equalto', 'Critical')|list|length }} |
-| High     | {{ findings|selectattr('severity', 'equalto', 'High')|list|length }} |
-| Medium   | {{ findings|selectattr('severity', 'equalto', 'Medium')|list|length }} |
-| Low      | {{ findings|selectattr('severity', 'equalto', 'Low')|list|length }} |
-| Info     | {{ findings|selectattr('severity', 'equalto', 'Info')|list|length }} |
+| {{ t.severity_label('Critical') }} | {{ findings|selectattr('severity', 'equalto', 'Critical')|list|length }} |
+| {{ t.severity_label('High') }}     | {{ findings|selectattr('severity', 'equalto', 'High')|list|length }} |
+| {{ t.severity_label('Medium') }}   | {{ findings|selectattr('severity', 'equalto', 'Medium')|list|length }} |
+| {{ t.severity_label('Low') }}      | {{ findings|selectattr('severity', 'equalto', 'Low')|list|length }} |
+| {{ t.severity_label('Info') }}     | {{ findings|selectattr('severity', 'equalto', 'Info')|list|length }} |
 
-## Findings Overview
+## {{ t.findings_overview_heading }}
 {% for finding in findings_sorted -%}
-- [{{ finding.severity | md }}] [{{ finding.title | singleline | md }}]({{ finding.slug }}.md){% set places = finding.place_labels() %}{% if places | length == 1 %} at {{ places[0] | singleline | md }}{% elif places %} at {{ places | length }} locations{% endif %} {% if finding.status %}[{{ finding.status | md }}] {% endif %}(Source: {{ finding.source_tool | singleline | md }}, {{ finding.hosts | length }} host{{ "" if finding.hosts | length == 1 else "s" }})
+- [{{ t.severity_label(finding.severity) | md }}] [{{ finding.title | singleline | md }}]({{ finding.slug }}.md){% set places = finding.place_labels() %}{% if places | length == 1 %} {{ t.at_word }} {{ places[0] | singleline | md }}{% elif places %} {{ t.at_word }} {{ t.locations_template.format(count=places | length) }}{% endif %} {% if finding.status %}[{{ t.status_value(finding.status) | md }}] {% endif %}({{ t.source_word }}: {{ finding.source_tool | singleline | md }}, {{ t.hosts_count(finding.hosts | length) }})
 {% endfor %}
-## Affected Hosts
+## {{ t.affected_hosts_heading }}
 {% set hosts = {} -%}
 {%- for finding in findings -%}
   {%- for host in finding.hosts -%}
-    {%- if host.ip == "unknown" and host.hostname -%}
-      {%- set label = host.hostname -%}
-    {%- elif host.hostname and host.hostname != host.ip -%}
-      {%- set label = host.ip ~ " (" ~ host.hostname ~ ")" -%}
-    {%- else -%}
-      {%- set label = host.ip -%}
-    {%- endif -%}
-    {%- if label not in hosts -%}
+    {%- set label = host_label(host) -%}
+    {%- if label and label not in hosts -%}
       {%- set _ = hosts.update({label: 1}) -%}
     {%- endif -%}
   {%- endfor -%}
@@ -54,12 +79,21 @@ Total Findings: {{ findings|length }}
 {% for host_label in hosts -%}
 - {{ host_label | singleline | md }}
 {% else -%}
-No host data extracted.
+{{ t.no_host_data }}
 {% endfor -%}
+{% if triaged %}
+
+## {{ t.triaged_heading }}
+{{ t.triaged_intro }}
+
+{% for finding in triaged -%}
+- [{{ t.severity_label(finding.severity) | md }}] [{{ t.triage_label(finding.triage.status) | md }}] {{ finding.title | singleline | md }}{% set ctx = resolved_summary(finding) %}{% if ctx %}: {{ ctx | singleline | md }}{% endif %}. {{ t.reason_label }}: {{ finding.triage.reason | singleline | md }}
+{% endfor -%}
+{% endif -%}
 {% if resolved %}
 
-## Resolved findings
+## {{ t.resolved_heading }}
 {% for finding in resolved -%}
-- [resolved] {{ finding.title | singleline | md }}{% for place in finding.affected() %}: {{ place | singleline | md }}{% endfor %}
+- [{{ t.severity_label(finding.severity) | md }}] [{{ t.resolved_badge | md }}] {{ finding.title | singleline | md }}{% set ctx = resolved_summary(finding) %}{% if ctx %}: {{ ctx | singleline | md }}{% endif %}
 {% endfor -%}
 {% endif -%}

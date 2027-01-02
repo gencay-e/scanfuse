@@ -88,7 +88,14 @@ def test_all_public_files_in_one_report_in_every_format(tmp_path, fmt):
         with (out / "report.csv").open(newline="", encoding="utf-8") as stream:
             assert len(list(csv.reader(stream))) - 1 == len(expected)
     else:
-        assert f"Total Findings: {len(expected)}" in (out / "index.md").read_text(encoding="utf-8")
+        from scanfuse.reporters._presentation import group_findings_for_display
+
+        display = group_findings_for_display(expected)
+        expected_line = (
+            f"Total Findings: {len(display)} ({len(expected)} occurrences)"
+            if len(display) != len(expected) else f"Total Findings: {len(display)}"
+        )
+        assert expected_line in (out / "index.md").read_text(encoding="utf-8")
         assert (out / "report.html").stat().st_size > 10_000
 
 

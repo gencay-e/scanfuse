@@ -51,35 +51,60 @@ def _sarif(out: Path) -> int:
     return len(run["results"])
 
 
-def _markdown(out: Path) -> int:
+def _markdown(out: Path) -> tuple[int, int]:
     pages = [p for p in out.glob("*.md") if p.name != "index.md"]
     index = (out / "index.md").read_text(encoding="utf-8")
     overview = index.split("## Findings Overview", 1)[1].split("## Affected Hosts", 1)[0]
     entries = re.findall(rf"^- \[({_SEVERITY})\] \[", overview, flags=re.MULTILINE)
-    (total,) = re.findall(r"^Total Findings: (\d+)$", index, flags=re.MULTILINE)
+    ((total, occ),) = re.findall(r"^Total Findings: (\d+)(?: \((\d+) occurrences\))?$", index, flags=re.MULTILINE)
     assert len(pages) == len(entries) == int(total)
-    return len(pages)
+    return int(total), int(occ) if occ else int(total)
 
 
 def _html(out: Path) -> int:
     return len(re.findall(r'<div id="[^"]+" class="finding-block"', (out / "report.html").read_text(encoding="utf-8")))
 
 
-def _pdf(out: Path) -> int:
+def _pdf(out: Path) -> tuple[int, int]:
     texts = [page.extract_text() for page in PdfReader(out / "report.pdf").pages]
-    (summary,) = re.findall(r"Management Summary: (\d+) findings", texts[0])
-    table = sum(int(n) for n in re.findall(rf"^(?:{_SEVERITY}) ?(\d+)$", texts[0], flags=re.MULTILINE))
+    summary_section = texts[0].split("Findings Overview", 1)[0]
+    ((summary, occ),) = re.findall(
+        r"Management Summary: (\d+) findings \((?:(\d+) occurrences, )?complete\)", summary_section
+    )
+    table = sum(int(n) for n in re.findall(rf"^(?:{_SEVERITY}) ?(\d+)$", summary_section, flags=re.MULTILINE))
     headers = sum(len(re.findall(rf"^(?:{_SEVERITY}) \| ", text, flags=re.MULTILINE)) for text in texts[1:])
     assert int(summary) == table == headers, (summary, table, headers)
-    return headers
+    return headers, int(occ) if occ else headers
 
 
-_COUNTERS = {"json": [_json], "csv": [_csv], "sarif": [_sarif], "markdown": [_markdown, _html], "pdf": [_pdf]}
+def _docx(out: Path) -> tuple[int, int]:
+    import docx
+
+    doc = docx.Document(str(out / "report.docx"))
+    text = "\n".join(p.text for p in doc.paragraphs)
+    ((summary, occ),) = re.findall(r"^(\d+) findings \((?:(\d+) occurrences, )?complete\)$", text, flags=re.MULTILINE)
+    table = sum(int(row.cells[1].text) for row in doc.tables[0].rows[1:])
+    in_findings = False
+    headings = 0
+    for p in doc.paragraphs:
+        if p.style.name == "Heading 1" and p.text == "Findings":
+            in_findings = True
+        elif in_findings and p.style.name == "Heading 2":
+            headings += 1
+    assert int(summary) == table == headings, (summary, table, headings)
+    return headings, int(occ) if occ else headings
+
+
+_COUNTERS = {
+    "json": [_json], "csv": [_csv], "sarif": [_sarif],
+    "markdown": [_markdown, _html], "pdf": [_pdf], "docx": [_docx],
+}
 
 
 def _assert_same_count(files: list[ScanFile], min_severity: str | None) -> None:
     options = ["--min-severity", min_severity] if min_severity else []
-    counts: dict[str, int] = {}
+    raw_counts: dict[str, int] = {}
+    display_counts: dict[str, int] = {}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         inputs = write_files(root / "in", files)
@@ -88,8 +113,16 @@ def _assert_same_count(files: list[ScanFile], min_severity: str | None) -> None:
             run_cli(inputs, out, "--format-out", fmt, *options)
             for counter in counters:
                 # Nothing is exported when the filter leaves no finding.
-                counts[counter.__name__] = counter(out) if out.exists() else 0
-    assert len(set(counts.values())) == 1, counts
+                val = counter(out) if out.exists() else (0, 0)
+                if isinstance(val, tuple):
+                    display_counts[counter.__name__], raw_counts[counter.__name__] = val
+                elif counter is _html:
+                    display_counts[counter.__name__] = val
+                else:
+                    raw_counts[counter.__name__] = val
+    assert len(set(raw_counts.values())) == 1, raw_counts
+    assert len(set(display_counts.values())) == 1, display_counts
+    assert next(iter(display_counts.values())) <= next(iter(raw_counts.values()))
 
 
 _min_severity = st.one_of(st.none(), st.sampled_from(SEVERITIES))

@@ -48,7 +48,7 @@ def _select_trivy_cvss(cvss_data: object) -> tuple[float | None, str | None]:
         valid_scores: list[tuple[str, float, str | None]] = []
         for provider, scores in providers:
             vector = scores.get(vector_key)
-            vector_str = vector if isinstance(vector, str) else None
+            vector_str = vector.strip() or None if isinstance(vector, str) else None
             cvss_val = _valid_cvss(scores.get(score_key))
             if cvss_val is not None:
                 if provider == "nvd":
@@ -101,8 +101,9 @@ def _artifact_identity(data: dict) -> tuple[Host, Evidence | None]:
     repo_digests = _text_list(metadata.get("RepoDigests"))
     image_id = metadata.get("ImageID")
     image_id = image_id.strip() if isinstance(image_id, str) else ""
+    cluster_name = str(data.get("ClusterName") or "").strip()
 
-    name = artifact_name or next(iter(repo_tags + repo_digests), "") or image_id
+    name = artifact_name or next(iter(repo_tags + repo_digests), "") or image_id or cluster_name
     if name in _LOCAL_NAMES:
         host = Host(ip="local", hostname=artifact_type or "artifact")
     else:
@@ -163,7 +164,7 @@ class TrivyParser(BaseParser):
         with open(file_path, encoding="utf-8-sig") as f:
             try:
                 data = json.load(f)
-            except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as e:
                 raise ValueError(f"Invalid JSON in {file_path}: {e}")
 
         # Older Trivy versions write a bare list of results. Current versions write an object.
@@ -195,7 +196,7 @@ class TrivyParser(BaseParser):
         results: list[tuple[object, Host]] = [(result, default_host) for result in raw_results or []]
         # `trivy k8s`: `--report all` writes "Resources" (up to 0.4x "Vulnerabilities" and
         # "Misconfigurations"), `--report summary` writes "Findings".
-        for key in ("Resources", "Findings", "Vulnerabilities", "Misconfigurations"):
+        for key in ("Resources", "Findings", "Vulnerabilities", "Misconfigurations", "Secrets"):
             resources = data.get(key)
             if resources is not None and not isinstance(resources, list):
                 raise ValueError(f"Not a valid Trivy JSON file: '{key}' must be a list in {file_path}")
@@ -244,20 +245,25 @@ class TrivyParser(BaseParser):
                 if not isinstance(vuln, dict):
                     parse_errors.append(f"Trivy vulnerability entry for {target} must be an object")
                     continue
-                vuln_id = vuln.get("VulnerabilityID", "Unknown ID")
-                pkg_name = vuln.get("PkgName", "")
+                vuln_id = str(vuln.get("VulnerabilityID") or "").strip() or "Unknown ID"
+                pkg_name = str(vuln.get("PkgName") or "").strip()
                 title_raw = vuln.get("Title")
-                title = str(title_raw).strip() if title_raw else f"{vuln_id} in {pkg_name}"
+                title_text = str(title_raw).strip() if title_raw is not None else ""
+                title = title_text or (f"{vuln_id} in {pkg_name}" if pkg_name else vuln_id)
 
                 desc_raw = vuln.get("Description")
-                desc = str(desc_raw).strip() if desc_raw else ""
+                desc = str(desc_raw).strip() if desc_raw is not None else ""
                 sev_raw = str(vuln.get("Severity") or "UNKNOWN").upper()
                 severity = severity_map.get(sev_raw, "Info")
 
-                installed_ver = vuln.get("InstalledVersion", "")
-                fixed_ver = vuln.get("FixedVersion", "")
+                installed_ver = str(vuln.get("InstalledVersion") or "").strip()
+                fixed_ver = str(vuln.get("FixedVersion") or "").strip()
 
-                remediation = f"Update {pkg_name} from {installed_ver} to {fixed_ver}." if fixed_ver else None
+                remediation = (
+                    f"Update {pkg_name or 'package'} from {installed_ver} to {fixed_ver}."
+                    if fixed_ver and installed_ver
+                    else (f"Update {pkg_name or 'package'} to {fixed_ver}." if fixed_ver else None)
+                )
 
                 # Extract CVSS deterministically
                 cvss_score, cvss_vector = _select_trivy_cvss(vuln.get("CVSS", {}))
@@ -310,10 +316,10 @@ class TrivyParser(BaseParser):
                     continue
                 misconf_id = misconf.get("ID") or "Unknown ID"
                 title_raw = misconf.get("Title")
-                title = str(title_raw).strip() if title_raw else str(misconf_id)
+                title = (str(title_raw).strip() if title_raw is not None else "") or str(misconf_id)
 
                 desc_raw = misconf.get("Description")
-                desc = str(desc_raw).strip() if desc_raw else ""
+                desc = str(desc_raw).strip() if desc_raw is not None else ""
 
                 sev_raw = str(misconf.get("Severity") or "UNKNOWN").upper()
                 severity = severity_map.get(sev_raw, "Info")
@@ -368,7 +374,7 @@ class TrivyParser(BaseParser):
                     continue
                 sec_id = secret.get("RuleID") or "Unknown Secret"
                 title_raw = secret.get("Title")
-                title = str(title_raw).strip() if title_raw else str(sec_id)
+                title = (str(title_raw).strip() if title_raw is not None else "") or str(sec_id)
                 desc = f"Secret detected: {sec_id}"
                 sev_raw = str(secret.get("Severity") or "CRITICAL").upper()
                 severity = severity_map.get(sev_raw, "Critical")

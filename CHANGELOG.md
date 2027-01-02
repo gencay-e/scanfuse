@@ -1,5 +1,78 @@
 # Changelog
 
+## 1.6.0 (2027-01-02)
+
+scanfuse now covers the whole pentest report: your own findings, accepted risks and false positives with a reason, a cover page, Word export, and reports in English or German.
+
+### Upgrade notes
+
+* **Suppressed findings:** SARIF results with an accepted suppression and Semgrep hits marked `is_ignored` (`# nosemgrep`) are no longer open findings. They have a section of their own.
+* **Empty rule values:** An empty value in a rule, such as `title: ""`, is now a configuration error. Such a rule matched every finding.
+* **YAML merge keys:** Merge keys (`<<`) in `.scanfuse.yaml` are now rejected because nested merges can stall loading.
+* **Unknown IP matching:** A missing or `unknown` IP field is no longer matched by `host: "*"` or `host: unknown`; a finding with no known IP matches a `host` rule only through its hostname.
+* **Nuclei and UDP:** Findings of UDP services have the port `53/udp` instead of `53/tcp`. With an older baseline they are `new` and `resolved` once.
+* **Custom templates:** Your own `index.md.j2` has to print the new variable `triaged`. Otherwise accepted and suppressed findings are missing in the Markdown and HTML report.
+* **`report.json`:** There are two new optional fields, `notes` and `triaged`. `schema_version` stays 2.
+* **New dependency:** python-docx (with lxml).
+
+### Added
+
+* **Your own findings:** Write manual findings into a YAML file. They merge with scanner findings and take part in retests.
+* **Accepted risks and false positives:** Rules under `triage` in the configuration move a finding into its own section, with a required reason. It does not count as open and is not listed as resolved while the scanner still reports it.
+* **Word export:** `--format-out docx`.
+* **Cover page:** Title, client, period, scope, summary and logo come from the `report` section of the configuration. Available in Markdown, HTML, PDF and Word.
+* **English and German reports:** `--lang en|de` or `report.language`. Scanner texts and the JSON, CSV and SARIF exports are not translated.
+* **CSV import:** `-f csv` reads finding lists with English or German column names and severities, OpenVAS/Greenbone exports, and scanfuse's own `report.csv`. Auto-detection also recognizes CSV exports of Nessus, Tenable.io/sc/VM, Nessus WAS and testssl.sh.
+* **Shorter reports:** Identical findings at several locations are one entry in Markdown, HTML, PDF and Word. JSON, CSV, SARIF and `--baseline` still work per location.
+* **Clearer retests:** A **Retest Overview** table, and severity, host, port and location for resolved findings. A hint appears if a resolved finding has an unchanged one of the same kind in the same file or package on the same host.
+* **Better PDF layout:** Severity colors, bookmarks, links from the overview to each finding, and shaded evidence.
+* **Severity colors in `report.html`:** The overview, the risk matrix and each finding show the severity in the colors of the PDF.
+* **Unmatched rules:** scanfuse tells you which rules in `ignore_titles`, `overrides`, `exclusions` and `triage` match no finding.
+* **More details in the report:** Notes about input files, for example that Semgrep read a file only in part, are no longer only on the console. **Reported by** names the hosts of each tool, Markdown and HTML show tags, and the PDF shows the CVSS vector.
+
+### Fixed
+
+**Security**
+
+* **CSV export:** Formulas after a separator or any Unicode line break inside a cell, including NFKC formula characters, are now neutralized.
+* **Markdown and SARIF:** Links with control characters in `javascript:`, multiline or list-prefixed link definitions, and unencoded characters in SARIF `helpUri` are now blocked or encoded.
+* **Control characters:** Text from a scanned server could fake headings and end a code block in `report.html` with the control characters STX and ETX.
+* **Configuration and logos:** YAML alias expansion and oversized logo dimensions are rejected before decoding, and wildcard matching runs without regex backtracking.
+
+**Retest, merging and configuration**
+
+* **Retest:** With more than 50 findings of one title at one place, open findings could be listed as resolved and new.
+* **Changed hosts:** If an `unchanged` finding is gone from some hosts or appears on new ones, a note in the retest names them.
+* **Remediation:** If one tool names several fixes for a merged finding, for example one for each package of a CVE, the report lists all of them.
+* **`--merge-packages`:** Trivy and Grype findings of one package merge if they share a CVE or GHSA. `triage`, `exclusions`, and `--host` keep package titles and merge keys consistent, and non-package titles such as `<id> in <file>` are not treated as packages.
+* **Baseline scope and triage:** Partial baseline scope objects missing `host_filter` or `min_severity` no longer raise a key error, and excluded findings still protect matching triaged baseline findings from being listed as resolved.
+* **CVSS 4.0:** Different vectors of merged findings were not marked as a conflict.
+* **Configuration:** A `location` copied from the report did not match if it contained `?` or `[`.
+
+**Reading scanner files**
+
+* **SARIF without results:** A run without a result list (`results` missing or `null`) or with results in external files counted as a complete scan without findings, so a retest marked old findings as `resolved`. It is now an import error.
+* **Incomplete `report.csv`:** scanfuse read its own report of an incomplete run as a complete scan. The new report is now incomplete as well.
+* **Cut-off CSV files:** A Nikto, Nessus, testssl.sh or other CSV file that ends inside a quoted field was read as complete. The rows before that are kept, and the report is incomplete.
+* **Trivy:** Reports show the file and line of misconfigurations and secrets.
+* **Grype:** CVSS, CWE, description and references of the related CVE were missing for GHSA and distribution entries.
+* **Nikto:** XML files with a namespace gave no findings. CSV files without the first line or with a `hostname` column lost findings or fields.
+* **Nuclei:** A line of `-stats-json` output became a finding. An empty `.jsonl` file no longer makes the report incomplete with `-f auto`.
+* **Unknown JSON files:** The error is now `unknown JSON structure` and no longer blames Nuclei.
+* **CWE, WASC and port fields:** Digits such as `²` stopped the import of the file.
+* **XML and JSON edge cases:** Namespaced Burp, ZAP, Nmap and Nessus XML reports keep all findings and abort markers, Nuclei JSONL keeps earlier valid lines when a later line has deep nesting or an oversized integer, and Trivy `ClusterName` reports keep their cluster name.
+* **CSV, Nikto and testssl.sh:** Generic and Nessus CSV separate CVSS 3.1/3.0 pairs, keep `ip:port` with a host name, and prefer explicit host ports over URL scheme defaults; Nikto handles explicit XML encodings, large CSV fields and nested target overrides; testssl.sh keeps host names and ports from URL targets.
+
+**Writing reports**
+
+* **`--replace`:** If a file of the old report was locked, for example by Excel, the restore failed as well and left a mix of old and new files. A broken symbolic link was overwritten without `--replace`.
+* **PDF:** Text with the page number placeholder was changed, long titles and tool names ran over the margin, code was cut without a message, and justified lines were stretched across the page.
+* **PDF and Markdown:** A host without a known IP was shown as `unknown (name)`.
+* **Printing `report.html`:** With an active filter, the printed page now says how many of the findings it shows.
+* **Markdown and HTML:** `~~~` inside a line was shown as an entity.
+* **Windows:** `-o out*` and other option values were expanded to file names, and `scan[1].xml` opened `scan1.xml`.
+* **SARIF, Word and PDF:** SARIF export writes `baselineState`, fixed-decimal `security-severity`, valid regions and non-empty rule ids; Word strips lone surrogates; PDF separates regular and bold font glyph maps; a broken logo with zero findings now writes an incomplete report.
+
 ## 1.5.0 (2026-12-26)
 
 An audit found cases where a report left out or misplaced findings without a message. If you use `overrides` or `exclusions` with `host`, `source_tool` or `location`, or compare ZAP scans with `--baseline`, create those reports again.

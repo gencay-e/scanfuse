@@ -13,7 +13,7 @@
       "$ref": "#/$defs/scope",
       "properties": {
         "scanner_families": {
-          "items": {"enum": ["nmap", "nuclei", "zap", "burp", "nessus", "trivy", "sarif", "semgrep", "grype", "nikto", "testssl"]}
+          "items": {"enum": ["nmap", "nuclei", "zap", "burp", "nessus", "trivy", "sarif", "semgrep", "grype", "nikto", "testssl", "manual", "csv"]}
         },
         "config_fingerprint": {"pattern": "^sha256:[0-9a-f]{64}$"}
       }
@@ -54,11 +54,23 @@
         }
       }
     },
+    "notes": {
+      "description": "Parser warnings and skipped-item notices that do not make the report incomplete. Left out when empty. Added in 1.6.0.",
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string"}
+    },
     "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
     "resolved": {
       "description": "Baseline findings that this run no longer reports.",
       "type": "array",
       "items": {"$ref": "#/$defs/finding"}
+    },
+    "triaged": {
+      "description": "Findings that still exist but are accepted, dismissed or suppressed. Left out when empty. Added in 1.6.0.",
+      "type": "array",
+      "minItems": 1,
+      "items": {"allOf": [{"$ref": "#/$defs/finding"}, {"required": ["triage"]}]}
     }
   },
   "$defs": {
@@ -229,6 +241,16 @@
         }
       }
     },
+    "triage": {
+      "description": "Why the finding is not counted as open.",
+      "type": "object",
+      "required": ["status", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "status": {"enum": ["accepted", "false_positive", "suppressed"]},
+        "reason": {"type": "string", "minLength": 1}
+      }
+    },
     "finding": {
       "type": "object",
       "required": ["status", "title", "severity", "cvss_score", "cvss_vector", "description", "remediation", "hosts",
@@ -255,7 +277,8 @@
         "tags": {"$ref": "#/$defs/strings"},
         "cvss_merge_conflict": {"type": "boolean"},
         "input_file": {"type": "string", "description": "Left out for merged findings, see merge."},
-        "merge": {"$ref": "#/$defs/merge", "description": "Only on merged findings."}
+        "merge": {"$ref": "#/$defs/merge", "description": "Only on merged findings."},
+        "triage": {"$ref": "#/$defs/triage", "description": "Only on findings in triaged. Added in 1.6.0."}
       }
     }
   }

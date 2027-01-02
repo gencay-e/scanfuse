@@ -9,20 +9,80 @@ from typing import Any
 
 from jinja2 import ChoiceLoader, Environment, FileSystemLoader
 
-from scanfuse.models import SEVERITY_RANK, Finding
+from scanfuse.config import ReportInfo
+from scanfuse.i18n import get_strings, localize_baseline_note
+from scanfuse.models import SEVERITY_RANK, Evidence, Finding, host_label
 from scanfuse.publish import publish
+from scanfuse.reporters._presentation import (
+    group_findings_for_display,
+    resolved_summary,
+    retest_summary_rows,
+)
 from scanfuse.utils import unique_slug
 
 _MD_SPECIAL = re.compile(r"([\\`*_\[\]])")
+_LIST_PREFIX = re.compile(r"^(?:(?:[*+-]|\d+[.)])[^\S\n]+)*")
+
+
+def _escape_link_defs(text: str) -> str:
+    """Escape '[' starting a single- or multi-line link reference definition (including list items) in O(n)."""
+    lines = text.split("\n")
+    out = list(lines)
+    i = 0
+    while i < len(lines):
+        m = _LIST_PREFIX.match(lines[i])
+        col = m.end() if m else 0
+        if col >= len(lines[i]) or lines[i][col] != "[":
+            i += 1
+            continue
+        j = i
+        c = col + 1
+        found = False
+        next_i = i + 1
+        done = False
+        while j < len(lines) and not done:
+            line = lines[j]
+            if j > i and not line.strip():
+                next_i = j + 1
+                break
+            while c < len(line):
+                ch = line[c]
+                if ch == "\\":
+                    c += 2
+                    continue
+                if ch == "[":
+                    next_i = max(i + 1, j)
+                    done = True
+                    break
+                if ch == "]":
+                    if c + 1 < len(line) and line[c + 1] == ":":
+                        found = True
+                    next_i = j + 1
+                    done = True
+                    break
+                c += 1
+            if not done:
+                j += 1
+                c = 0
+                next_i = j
+        if found:
+            out[i] = lines[i][:col] + "\\" + lines[i][col:]
+        i = next_i
+    return "\n".join(out)
 
 
 # Every character that str.splitlines() and Markdown renderers (a lone CR) treat as a line break.
 _LINE_BREAKS = re.compile(r"\r\n|[\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
 
 
+# Python-Markdown drops STX and ETX before it parses, which would undo the escaping around them.
+_CONTROL = re.compile(r"[\x00-\x08\x0e-\x1b\x1f\x7f]")
+
+
 def _unify_line_breaks(text: str) -> str:
-    """Turn every kind of line break into '\\n', so that the line-start rules below see them."""
-    return _LINE_BREAKS.sub("\n", text)
+    """Turn every kind of line break into '\\n', so that the line-start rules below see them, and
+    drop the other control characters."""
+    return _CONTROL.sub("", _LINE_BREAKS.sub("\n", text))
 
 
 def md_escape(value: object) -> str:
@@ -31,6 +91,8 @@ def md_escape(value: object) -> str:
     text = _unify_line_breaks("" if value is None else str(value))
     text = html.escape(text, quote=False)
     text = _MD_SPECIAL.sub(r"\\\1", text)
+    if "\n" in text:
+        text = text.replace("|", r"\|")
     text = re.sub(r"^([^\S\n]*)(#+)", r"\1\\\2", text, flags=re.MULTILINE)
     text = re.sub(r"^([^\S\n]*)([+\-])(?=\s|$)", r"\1\\\2", text, flags=re.MULTILINE)
     text = re.sub(r"^([^\S\n]*)(\d+)([.)])(?=\s|$)", r"\1\2\\\3", text, flags=re.MULTILINE)
@@ -40,8 +102,8 @@ def md_escape(value: object) -> str:
 
 
 def _no_tilde_fence(text: str) -> str:
-    """Write the first of three or more tildes as an entity, so that they start no code block."""
-    return re.sub(r"(?<!~)~(?=~~)", "&#126;", text)
+    """Write the first of three or more leading tildes as an entity, so that they start no code block."""
+    return re.sub(r"^((?:(?:[*+-]|\d+[.)])[^\S\n]+)*[^\S\n]*)~(?=~~)", r"\1&#126;", text, flags=re.MULTILINE)
 
 
 _LIST_ITEM = re.compile(r"(?:[*+-]|\d+[.)])\s")
@@ -126,8 +188,8 @@ def md_text(value: object) -> str:
             p = re.sub(r"^((?:(?:[*+-]|\d+[.)])[^\S\n]+)*)`(?=``)", r"\1&#96;", p, flags=re.MULTILINE)
             p = re.sub(r"!+\[", "[", _no_tilde_fence(p))
             # Links only to the web, by mail or inside the report, and not from a definition elsewhere.
-            p = re.sub(r"\]\((?=\s*(?!https?:|mailto:)[a-z][a-z0-9+.\\-]*:)", r"]\\(", p, flags=re.IGNORECASE)
-            p = re.sub(r"^\[(?=[^\]\n]*\]:)", r"\\[", p, flags=re.MULTILINE)
+            p = re.sub(r"\]\((?=[\s\x00-\x1f]*(?!https?:|mailto:)[a-z][a-z0-9+.\-\t\r\n\x00-\x1f]*:)", r"]\\(", p, flags=re.IGNORECASE)
+            p = _escape_link_defs(p)
             # The HTML converter needs minutes for text like this, which no scanner writes.
             p = re.sub(r"`{20,}", lambda run: "&#96;" * len(run[0]), p)
             if p.count("[") > 200:
@@ -139,6 +201,7 @@ def md_text(value: object) -> str:
 def md_reference(value: str) -> str:
     """Keep HTTP references clickable without allowing Markdown or HTML injection."""
     from urllib.parse import quote, urlsplit
+    value = value.strip()
     try:
         parsed = urlsplit(value)
         if parsed.scheme.lower() in {"http", "https"} and parsed.netloc:
@@ -149,21 +212,31 @@ def md_reference(value: str) -> str:
 
 
 def code_fence(data: object) -> str:
-    """A backtick fence that is longer than any run of backticks inside `data`."""
-    longest = max((len(run) for run in re.findall(r"`+", str(data))), default=0)
+    """A backtick fence that is longer than any run of backticks inside `data`, also after the
+    control characters in it are dropped."""
+    longest = max((len(run) for run in re.findall(r"`+", _CONTROL.sub("", str(data)))), default=0)
     return "`" * max(3, longest + 1)
 
 INCOMPLETE_WARNING = "WARNING: INCOMPLETE REPORT."
 
 
-def incomplete_detail(errors: list[dict[str, str]], see: str) -> str:
+def incomplete_detail(errors: list[dict[str, str]], see: str, language: str = "en") -> str:
     """What the incomplete-run banner says after the warning; `see` points to the list of problems."""
-    return f"{len(errors)} input problem(s). Findings from inputs that could not be read are missing. {see}"
+    return get_strings(language).incomplete_detail(len(errors), see)
 
 
-def incomplete_banner(errors: list[dict[str, str]], see: str) -> str:
+def evidence_text(evidence: Evidence, language: str = "en") -> str:
+    """Evidence for the paged formats: long data and code are cut, with a message."""
+    data, code = evidence.data[:10_000], (evidence.code or "")[:2_000]
+    text = f"{data}\n{code}" if code else data
+    if (data, code) != (evidence.data, evidence.code or ""):
+        text += get_strings(language).evidence_shortened
+    return text
+
+
+def incomplete_banner(errors: list[dict[str, str]], see: str, language: str = "en") -> str:
     """A Markdown warning for the top of a page of an incomplete run, or '' for a complete run."""
-    return f"> **{INCOMPLETE_WARNING}** {incomplete_detail(errors, see)}\n\n" if errors else ""
+    return get_strings(language).incomplete_banner(len(errors), see)
 
 
 def template_env(custom_template_dir: Path | None) -> Environment:
@@ -183,16 +256,20 @@ def template_env(custom_template_dir: Path | None) -> Environment:
 
     env = Environment(loader=ChoiceLoader(loaders), autoescape=False)
     env.filters['md'] = md_escape
+    env.filters['host'] = lambda host: host_label(host) or 'unknown'
     env.filters['mdtext'] = md_text
     env.filters['singleline'] = lambda value: ' '.join(str(value).split())
     env.filters['fence'] = code_fence
     env.filters['reference'] = md_reference
+    env.globals['host_label'] = host_label
     return env
 
 
 def export_markdown(output_dir: Path, findings: list[Finding], errors: list[dict[str, str]] | None,
                     replace: bool, *, template_dir: Path | None, resolved: list[Finding],
                     baseline_comparison: dict[str, Any] | None, filters: str = "",
+                    notes: list[str] | None = None, triaged: list[Finding] | None = None,
+                    info: ReportInfo | None = None, language: str = "en",
                     render_html: Callable[[str, list[Finding], list[str], list[dict[str, str]] | None], str],
                     ) -> list[str]:
     """
@@ -200,42 +277,66 @@ def export_markdown(output_dir: Path, findings: list[Finding], errors: list[dict
     `errors` lists inputs that could not be read; the report is then marked as incomplete.
     """
     errors = errors or []
+    t = get_strings(language)
     env = template_env(template_dir)
     finding_template = env.get_template("finding.md.j2")
     index_template = env.get_template("index.md.j2")
+    display_findings = group_findings_for_display(findings)
+    display_resolved = group_findings_for_display(resolved)
+    display_triaged = group_findings_for_display(triaged or [])
+    retest_active = (
+        baseline_comparison is not None
+        or bool(display_resolved)
+        or any(f.status is not None for f in display_findings)
+    )
+    retest_rows = retest_summary_rows(
+        display_findings, display_resolved, display_triaged, active=retest_active, labels=t.retest_row_labels,
+    )
+
+    def _resolved_text(finding: Finding) -> str:
+        return resolved_summary(finding, port_prefix=t.port_word, locations_template=t.locations_template)
 
     def produce(staging: Path) -> list[str]:
         names: list[str] = []
         rendered_findings = []
         slugs_seen: set[str] = set()
         slug_counters: dict[str, int] = {}
-        for finding in findings:
+        for finding in display_findings:
             finding.slug = unique_slug(finding.title, slugs_seen, slug_counters)
-            content = finding_template.render(finding=finding)
+            content = finding_template.render(finding=finding, t=t)
             (staging / f"{finding.slug}.md").write_text(
-                incomplete_banner(errors, "See Import status in [index.md](index.md).") + content, encoding="utf-8",
+                incomplete_banner(errors, t.see_import_status_index, language=language) + content,
+                encoding="utf-8", newline="\n",
             )
             names.append(f"{finding.slug}.md")
             rendered_findings.append(content)
 
         by_severity = sorted(
-            findings, key=lambda f: (-SEVERITY_RANK.get(f.severity, 0), f.title.casefold())
+            display_findings, key=lambda f: (-SEVERITY_RANK.get(f.severity, 0), f.title.casefold())
+        )
+        localized_baseline = (
+            {**baseline_comparison, "note": localize_baseline_note(baseline_comparison["note"], language)}
+            if baseline_comparison and isinstance(baseline_comparison.get("note"), str)
+            else baseline_comparison
         )
         index_content = index_template.render(
-            findings=findings, findings_sorted=by_severity, errors=errors,
-            complete=not errors, resolved=resolved,
-            baseline_comparison=baseline_comparison, filters=filters,
+            findings=display_findings, raw_finding_count=len(findings),
+            findings_sorted=by_severity, errors=errors,
+            complete=not errors, resolved=display_resolved,
+            retest_rows=retest_rows, resolved_summary=_resolved_text,
+            baseline_comparison=localized_baseline, filters=filters, notes=notes or [],
+            triaged=display_triaged, info=info, t=t,
         ).rstrip() + "\n"
-        (staging / "index.md").write_text(incomplete_banner(errors, "See Import status below.") + index_content, encoding="utf-8")
+        (staging / "index.md").write_text(
+            incomplete_banner(errors, t.see_import_status_below, language=language) + index_content,
+            encoding="utf-8", newline="\n",
+        )
         names.append("index.md")
 
         # Generate standalone HTML
-        try:
-            html_text = render_html(index_content, findings, rendered_findings, errors)
-            (staging / "report.html").write_text(html_text, encoding="utf-8")
-            names.append("report.html")
-        except ImportError:
-            pass  # Markdown module not installed
+        html_text = render_html(index_content, display_findings, rendered_findings, errors)
+        (staging / "report.html").write_text(html_text, encoding="utf-8", newline="\n")
+        names.append("report.html")
         return names
 
     return publish(output_dir, "markdown", produce, replace)

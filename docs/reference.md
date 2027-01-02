@@ -2,9 +2,6 @@
 
 Every option, input format, output, and rule of scanfuse. For a first look, start with the [README](../README.md).
 
-> [!NOTE]
-> This page describes version 1.6.0, planned for early January 2027. PyPI still has 1.5.0, without Word export, CSV import, your own findings, accepted risks, the cover, German reports, and severity colors in `report.html`. For 1.5.0, see its [README](https://github.com/gencay-e/scanfuse/blob/v1.5.0/README.md).
-
 **Contents:** [Options](#options) · [Input formats](#input-formats) · [Your own findings](#your-own-findings) · [Exit codes](#incomplete-runs-and-exit-codes) · [Deduplication](#deduplication-and-filter-order) · [Outputs](#outputs) · [Configuration](#configuration-scanfuseyaml) · [Retest](#retest-baseline-comparison---baseline)
 
 ## Command line and inputs
@@ -45,7 +42,7 @@ Pass one or more scan files, or `-` to read standard input. Format detection (`-
 | `nikto` | Nikto JSON (host lists or nested wrapper objects), XML, and CSV, keeping HTTP methods and URLs with query strings. |
 | `testssl` | testssl.sh `--jsonfile`, `--jsonfile-pretty`, and CSV exports. Skips non-finding statuses (`OK`, `INFO`, `DEBUG`, `NONE`, `WARN`, `WARNING`); stops with an import error on `FATAL`. |
 | `manual` | A YAML file with findings that you write yourself, see [Your own findings](#your-own-findings). |
-| `csv` | Generic finding CSV files (`,`, `;`, or tab delimited) with header aliases for title (required), severity, description, hosts, port, location/URL, CVSS, identifiers, references, evidence, source tool, and tags. Headers and severities can be English or German (for example `Titel`, `Schweregrad`, `Hoch`). Unrecognized extra columns are ignored; invalid rows mark the report incomplete. |
+| `csv` | Generic finding CSV files (`,`, `;`, or tab delimited) with header aliases for title (required), severity, description, hosts, port, location/URL, CVSS, identifiers, references, evidence, source tool, and tags. Headers and severities can be English or German (for example `Titel`, `Schweregrad`, `Hoch`). Also reads OpenVAS/Greenbone CSV exports and the `report.csv` written by scanfuse. Unrecognized extra columns are ignored; invalid rows mark the report incomplete. |
 
 ### What is not imported
 

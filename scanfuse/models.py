@@ -28,7 +28,8 @@ def host_key(host: Host) -> str | None:
 
 def host_label(host: Host) -> str:
     """Host as one name: 'ip (hostname)', the IP, or the host name if the IP is not known."""
-    ip = "" if host.ip.lower() == "unknown" else host.ip
+    ip_text = (host.ip or "").strip()
+    ip = "" if ip_text.lower() == "unknown" else ip_text
     if ip and host.hostname and host.hostname != ip:
         return f"{ip} ({host.hostname})"
     return ip or host.hostname or ""
@@ -131,8 +132,11 @@ class Observation(BaseModel):
     def label(self) -> str:
         """Host, method and location as one line, e.g. '10.0.0.1 POST /account', followed by
         the region of a file location, e.g. 'src/demo.py:5 (line 5, column 2 to line 5, column 9)'."""
-        text = " ".join(part for part in (self.host, self.method, self.location) if part)
-        region = self.physical_location.region_text() if self.physical_location else None
+        location, physical = self.location, self.physical_location
+        region = physical.region_text() if physical else None
+        if physical and not location:
+            location = physical.uri if region or not physical.start_line else f"{physical.uri}:{physical.start_line}"
+        text = " ".join(part for part in (self.host, self.method, location) if part)
         return f"{text} ({region})" if text and region else text
 
 
@@ -187,13 +191,15 @@ class MergeOrigin(BaseModel):
 
 
 class SeverityOrigin(MergeOrigin):
-    value: str
+    value: str = Field(..., pattern="^(Critical|High|Medium|Low|Info)$")
 
 
 class CvssOrigin(MergeOrigin):
     score: float | None = Field(default=None, ge=0.0, le=10.0)
     vector: str | None = None
-    version: str | None = Field(default=None, description="'4.0', '3.1', '3.0', '2.0', or None if unknown.")
+    version: Literal["4.0", "3.1", "3.0", "2.0"] | None = Field(
+        default=None, description="'4.0', '3.1', '3.0', '2.0', or None if unknown."
+    )
 
 
 class MergeKey(BaseModel):
@@ -221,6 +227,17 @@ class MergeExplanation(BaseModel):
     merged: list[MergeOrigin] = Field(default_factory=list, description="Each merged finding, in input order.")
     severity: SeverityOrigin
     cvss: CvssOrigin | None = None
+
+
+class Triage(BaseModel):
+    """Why a finding that still exists is not counted as open."""
+    status: Literal["accepted", "false_positive", "suppressed"] = Field(
+        ..., description="'accepted' and 'false_positive' come from the configuration, 'suppressed' from the scan file.",
+    )
+    reason: str = Field(..., min_length=1)
+
+    def label(self) -> str:
+        return {"accepted": "accepted risk", "false_positive": "false positive"}.get(self.status, self.status)
 
 
 class Finding(BaseModel):
@@ -264,19 +281,50 @@ class Finding(BaseModel):
         exclude_if=lambda value: value is None,
         description="Merge rule and the origin of severity and CVSS. Only on merged findings.",
     )
+    triage: Triage | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Set on accepted, dismissed and suppressed findings. Left out for open ones.",
+    )
 
     # Set by the Trivy and Grype parsers for a vulnerable package, for --merge-packages. Not exported.
     _package: str | None = PrivateAttr(default=None)
+    _package_id: str | None = PrivateAttr(default=None)
     _reported_title: str | None = PrivateAttr(default=None)
     # Set when a configuration override changed the severity.
     _reported_severity: str | None = PrivateAttr(default=None)
 
-    def merge_lines(self) -> list[str]:
+    def merge_lines(self, language: str = "en") -> list[str]:
         """The merge explanation as short lines for the detail reports. Empty if not merged."""
         m = self.merge
         if m is None:
             return []
         key = m.key
+        if language == "de":
+            from scanfuse.i18n import get_strings, localize_merge_rule
+
+            t = get_strings("de")
+            matched = [f'Titel "{key.title}"']
+            if key.identifiers:
+                matched.append("Kennungen " + ", ".join(key.identifiers))
+            if key.port:
+                matched.append(f"Port {key.port}")
+            if key.places:
+                matched.append("Stellen " + ", ".join(key.places))
+            lines = [
+                f"Regel: {localize_merge_rule(m.rule, 'de')}",
+                "Abgeglichen über: " + "; ".join(matched),
+                "Zusammengeführt aus: " + ", ".join(origin.label() for origin in m.merged),
+                f"Schweregrad: {t.severity_label(m.severity.value)} aus {m.severity.label()}",
+            ]
+            if m.cvss is not None:
+                value = " ".join(str(part) for part in (m.cvss.score, m.cvss.vector) if part is not None)
+                version = f"v{m.cvss.version}" if m.cvss.version else "unbekannte Version"
+                lines.append(f"CVSS: {value} ({version}) aus {m.cvss.label()}")
+            for number, ev in enumerate(self.evidence, 1):
+                inputs = ", ".join(ev.input_files) or "unbekannt"
+                lines.append(f"Beleg {number} ({ev.type}): Quelle: {ev.source or self.source_tool}; Eingabe: {inputs}")
+            return lines
         matched = [f'title "{key.title}"']
         if key.identifiers:
             matched.append("identifiers " + ", ".join(key.identifiers))
@@ -314,10 +362,12 @@ class Finding(BaseModel):
                 labels[key.lower()] = key if labels.get(key.lower(), label) != label else label
         return list(dict.fromkeys(labels.get(key.strip().lower(), key) for key in keys))
 
-    def evidence_origin(self, evidence: Evidence) -> str:
+    def evidence_origin(self, evidence: Evidence, language: str = "en") -> str:
         """Tool and hosts of an evidence item, e.g. 'Source: nuclei; Hosts: 192.0.2.1 (a.test)'.
         'Hosts: unknown' when the evidence cannot be attributed to a host."""
         hosts = self.evidence_hosts(evidence)
+        if language == "de":
+            return f"Quelle: {evidence.source or self.source_tool}; Hosts: {', '.join(hosts) if hosts else 'unbekannt'}"
         return f"Source: {evidence.source or self.source_tool}; Hosts: {', '.join(hosts) if hosts else 'unknown'}"
 
     def places(self, logical: bool = True) -> frozenset[tuple[str | None, str | None]]:
@@ -347,7 +397,23 @@ class Finding(BaseModel):
     def affected(self) -> list[str]:
         """Affected host, method and location lines as shown in reports. Observations that
         name only a host are not listed: the hosts have their own section."""
-        return list(dict.fromkeys(o.label() for o in self.observations if o.method or o.location))
+        return list(dict.fromkeys(o.label() for o in self.observations
+                                  if o.method or o.location or o.physical_location))
+
+    def resolved_context(self) -> str:
+        """Short host, port and affected location summary for lists of resolved and triaged findings."""
+        places = self.affected()
+        hosts = [label for h in self.hosts if (label := host_label(h))]
+        non_local = [label for h in self.hosts if h.ip.strip().lower() != "local" and (label := host_label(h))]
+        chosen_hosts = list(dict.fromkeys(non_local or ([] if places else hosts)))
+        parts: list[str] = []
+        if chosen_hosts:
+            parts.append(", ".join(chosen_hosts))
+        if self.port:
+            parts.append(f"port {self.port}")
+        if places:
+            parts.append(", ".join(places))
+        return " | ".join(parts)
 
     def place_labels(self) -> list[str]:
         """Distinct method and location pairs without the host, e.g. 'POST /account'."""

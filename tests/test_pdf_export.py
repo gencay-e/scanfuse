@@ -147,3 +147,44 @@ def test_pdf_unicode_fallback_replaces_unsupported_glyphs(tmp_path):
     from scanfuse.reporters.pdf import _safe
 
     assert _safe("cafe\u0301 \u2714", is_unicode=False) == "cafe? ?"
+
+
+def test_pdf_has_bookmarks_links_and_compact_flow(tmp_path):
+    findings = [
+        Finding(title=f"Issue {i}", severity="High" if i < 3 else "Low",
+                description="Short description that fits cleanly.", source_tool="zap")
+        for i in range(10)
+    ]
+    ScanfuseEngine(str(tmp_path)).export_pdf(findings)
+    reader = PdfReader(tmp_path / "report.pdf")
+    # Compact flow puts several short findings per page instead of 10+1 pages.
+    assert len(reader.pages) < 6
+    assert len(reader.outline) >= 2
+    annots = reader.pages[0].get("/Annots") or []
+    assert any(annot.get_object().get("/Subtype") == "/Link" for annot in annots)
+
+
+def test_pdf_zap_old_is_compact_with_outline(tmp_path):
+    from pathlib import Path
+
+    from typer.testing import CliRunner
+
+    from scanfuse.cli import app
+
+    zap = Path(__file__).resolve().parent / "fixtures" / "public" / "zaproxy-demo-site_1.4.0.1.xml"
+    out = tmp_path / "pdf"
+    result = CliRunner().invoke(app, [str(zap), "--format-out", "pdf", "-o", str(out)])
+    assert result.exit_code == 0, result.output
+    reader = PdfReader(out / "report.pdf")
+    assert len(reader.pages) < 20
+    assert reader.outline
+    annots = reader.pages[0].get("/Annots") or []
+    assert any(annot.get_object().get("/Subtype") == "/Link" for annot in annots)
+
+
+def test_pdf_toc_truncates_wide_title_to_page_width(tmp_path):
+    finding = Finding(title="W" * 95, severity="Critical", description="desc", source_tool="test")
+    ScanfuseEngine(str(tmp_path)).export_pdf([finding])
+    first_page = PdfReader(tmp_path / "report.pdf").pages[0].extract_text()
+    toc_line = next(line for line in first_page.splitlines() if "WWW" in line)
+    assert "..." in toc_line and "W" * 95 not in toc_line

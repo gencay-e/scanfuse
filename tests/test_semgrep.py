@@ -79,9 +79,9 @@ def test_same_rule_same_line_different_columns_stay_separate(tmp_path):
 
     _cli(source, "--format-out", "markdown", "-o", tmp_path / "md")
     details = sorted(p.read_text(encoding="utf-8") for p in (tmp_path / "md").glob("*.md") if p.name != "index.md")
-    assert len(details) == 2
-    assert "- src/demo.py:5 (line 5, column 2 to line 5, column 9)\n" in details[0] + details[1]
-    assert "- src/demo.py:5 (line 5, column 12 to line 5, column 19)\n" in details[0] + details[1]
+    assert len(details) == 1
+    assert "- src/demo.py:5 (line 5, column 2 to line 5, column 9)\n" in details[0]
+    assert "- src/demo.py:5 (line 5, column 12 to line 5, column 19)\n" in details[0]
 
 
 def test_same_range_imported_twice_is_one_finding(tmp_path):

@@ -55,13 +55,12 @@ def _pdf_texts(tmp_path, findings, unicode_font=True):
 
 def test_pdf_shows_host_method_and_location_after_the_hosts(tmp_path):
     texts = _pdf_texts(tmp_path, _two_findings())
-    assert "Affected:\n10.0.0.1 POST /login" in texts
-    assert "Affected:\n10.0.0.1 GET /search [q parameter]" in texts
+    assert "Affected:\n10.0.0.1 POST /login\n10.0.0.1 GET /search [q parameter]" in texts
 
 
 def test_pdf_affected_is_also_written_with_the_core_font(tmp_path):
     texts = _pdf_texts(tmp_path, _two_findings(), unicode_font=False)
-    assert "Affected:\n10.0.0.1 POST /login" in texts
+    assert "Affected:\n10.0.0.1 POST /login\n10.0.0.1 GET /search [q parameter]" in texts
 
 
 def test_pdf_lists_every_place_of_one_alert(tmp_path):
@@ -96,12 +95,12 @@ def test_markdown_html_csv_and_json_show_host_method_and_all_places(tmp_path):
     engine = ScanfuseEngine(str(tmp_path))
     engine.export_findings(findings)
     first = (tmp_path / "sql-injection.md").read_text(encoding="utf-8")
-    assert "**Affected**:\n\n- 10.0.0.1 POST /login" in first or "- 10.0.0.1 POST /login" in first
+    assert "- 10.0.0.1 POST /login" in first and "- 10.0.0.1 GET /search \\[q parameter\\]" in first
     listed = (tmp_path / "xss.md").read_text(encoding="utf-8")
     assert "- 10.0.0.1 GET /a" in listed and "- 10.0.0.1 POST /b \\[q parameter\\]" in listed
     index = (tmp_path / "index.md").read_text(encoding="utf-8")
-    assert "at POST /login (Source" in index
-    assert "at 2 locations (Source" in index
+    assert "[SQL Injection](sql-injection.md) at 2 locations (Source" in index
+    assert "[XSS](xss.md) at 2 locations (Source" in index
     page = (tmp_path / "report.html").read_text(encoding="utf-8")
     assert "POST /login" in page and "10.0.0.1 get /a" in page
     engine.export_csv(findings)

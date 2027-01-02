@@ -8,8 +8,10 @@ import re
 import markdown
 import nh3
 
-from scanfuse.models import Finding, host_label
-from scanfuse.reporters.markdown import INCOMPLETE_WARNING, incomplete_detail
+from scanfuse.config import ReportInfo
+from scanfuse.i18n import ReportStrings, get_strings
+from scanfuse.models import SEVERITY_RANK, Finding, host_label
+from scanfuse.reporters.markdown import incomplete_detail
 
 REPORT_TAGS = {
     "a", "b", "blockquote", "br", "code", "del", "div", "em",
@@ -59,7 +61,9 @@ _REPORT_STYLE = """
 :root[data-theme="light"] { color-scheme: light; }
 @media print {
   :root { --fg: #24292f !important; --bg: #ffffff !important; --muted-bg: #f6f8fa !important; --border: #d0d7de !important; --head-bg: #eaeef2 !important; --link: #0969da !important; color-scheme: light !important; }
-  .filter-bar { display: none !important; }
+  /* With an active filter, the number of findings shown stays on paper. */
+  .filter-bar { margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; }
+  .filter-bar > :not(#filterCount), #filterCount:empty { display: none !important; }
   /* Paper does not scroll. */
   pre { white-space: pre-wrap !important; overflow: visible !important; }
 }
@@ -74,7 +78,16 @@ hr { margin: 40px 0; border: 0; border-top: 2px solid var(--border); }
 .filter-bar { padding: 15px; background: var(--muted-bg); border: 1px solid var(--border); margin-bottom: 20px; border-radius: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .incomplete-banner { padding: 12px 15px; margin-bottom: 20px; border: 2px solid #cf222e; border-radius: 4px; background: var(--muted-bg); }
 .filter-bar input, .filter-bar select { padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); }
+.logo { max-width: 240px; max-height: 120px; }
 .filter-bar input { width: 20rem; max-width: 100%; box-sizing: border-box; }
+/* The severity colors of the PDF. White text on them has a contrast of at least 4.5:1. */
+.sev { display: inline-block; min-width: 4.5em; padding: 0 0.5em; border-radius: 4px; color: #ffffff; font-size: 0.85em; font-weight: 600; text-align: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.finding-block > h1:first-of-type { padding-left: 0.4em; border-left: 0.2em solid; }
+.sev-critical { background: #b91c1c; } [data-severity="Critical"] > h1:first-of-type { border-color: #b91c1c; }
+.sev-high { background: #c2410c; } [data-severity="High"] > h1:first-of-type { border-color: #c2410c; }
+.sev-medium { background: #a16207; } [data-severity="Medium"] > h1:first-of-type { border-color: #a16207; }
+.sev-low { background: #1d4ed8; } [data-severity="Low"] > h1:first-of-type { border-color: #1d4ed8; }
+.sev-info { background: #475569; } [data-severity="Info"] > h1:first-of-type { border-color: #475569; }
 """
 
 _REPORT_SCRIPT = """
@@ -124,8 +137,10 @@ function filterFindings() {
     const entry = overview.get(el.id);
     if (entry) entry.style.display = visible ? '' : 'none';
   });
-  document.getElementById('filterCount').textContent =
-    (search || sev !== 'All') ? `${shown} of ${blocks.length} findings` : '';
+  const countEl = document.getElementById('filterCount');
+  const countTpl = countEl.dataset.countTemplate || '{shown} of {total} findings';
+  countEl.textContent =
+    (search || sev !== 'All') ? countTpl.replace('{shown}', shown).replace('{total}', blocks.length) : '';
 }
 """
 
@@ -140,13 +155,34 @@ REPORT_CSP = (
 )
 
 
+def _color_severities(fragment: str, t: ReportStrings) -> str:
+    """Turn the severity in the overview, the risk matrix and the findings into a colored label.
+
+    Runs after the sanitizer and adds only fixed markup. Accepted and resolved findings stay plain,
+    because they are not open.
+    """
+    labels = {html.escape(t.severity_label(name)): name.lower() for name in SEVERITY_RANK}
+    names = "|".join(re.escape(label) for label in labels)
+    heading = re.escape(html.escape(t.severity_col))
+    pattern = (rf'(<li>)\[({names})\](?= <a href="#)|(<td>)({names})(?=</td>)'
+               rf"|(<strong>{heading}</strong>: )({names})(?=</p>|,)")
+
+    def label(match: re.Match[str]) -> str:
+        before, text = (group for group in match.groups() if group is not None)
+        return f'{before}<span class="sev sev-{labels[text]}">{text}</span>'
+
+    return re.sub(pattern, label, fragment)
+
+
 def render_html(index_content: str, findings: list[Finding], rendered: list[str],
-                errors: list[dict[str, str]] | None = None) -> str:
+                errors: list[dict[str, str]] | None = None, info: ReportInfo | None = None,
+                language: str = "en") -> str:
+    t = get_strings(language)
     finding_slugs = {finding.slug for finding in findings if finding.slug}
-    index_html = render_report_fragment(index_content, finding_slugs=finding_slugs)
+    index_html = _color_severities(render_report_fragment(index_content, finding_slugs=finding_slugs), t)
     finding_htmls = []
     for finding, content in zip(findings, rendered):
-        html_c = render_report_fragment(content, finding_slugs=finding_slugs)
+        html_c = _color_severities(render_report_fragment(content, finding_slugs=finding_slugs), t)
         clean_title = html.escape(
             " ".join([finding.title, *finding.affected(), *finding.identifiers,
                       *(host_label(h) for h in finding.hosts)]).strip().lower(), quote=True
@@ -156,39 +192,42 @@ def render_html(index_content: str, findings: list[Finding], rendered: list[str]
 
     html_body = index_html + "\n" + "\n".join(finding_htmls)
 
-    out = "<!DOCTYPE html>\n<html lang='en'>\n<head>\n<meta charset='utf-8'>\n"
-    out += f'<meta http-equiv="Content-Security-Policy" content="{REPORT_CSP}">\n'
+    out = f"<!DOCTYPE html>\n<html lang='{t.lang}'>\n<head>\n<meta charset='utf-8'>\n"
+    out += f'<meta http-equiv="Content-Security-Policy" content="{REPORT_CSP}{"; img-src data:" if info and info.logo else ""}">\n'
     out += "<meta name='viewport' content='width=device-width, initial-scale=1'>\n"
     out += "<meta name='color-scheme' content='light dark'>\n"
-    out += "<title>Pentest Report</title>\n"
+    out += f"<title>{html.escape(info.title if info and info.title else t.report_title_default)}</title>\n"
     # The report stays usable without JavaScript and follows the system by default.
     out += f"<style>{_REPORT_STYLE}</style>\n</head>\n<body>\n"
     if errors:
-        out += (f'<div class="incomplete-banner" role="alert"><strong>{INCOMPLETE_WARNING}</strong> '
-                f'{html.escape(incomplete_detail(errors, "See Import status below."))}</div>\n')
+        out += (f'<div class="incomplete-banner" role="alert"><strong>{t.incomplete_warning}</strong> '
+                f'{html.escape(incomplete_detail(errors, t.see_import_status_below, language=language))}</div>\n')
 
     # Inject Filter Bar
-    out += """
-<div class="filter-bar">
-  <input type="text" id="searchTitle" placeholder="Search by title, host, location or ID..." aria-label="Search by title, host, location or ID">
-  <select id="filterSeverity" aria-label="Filter by severity">
-    <option value="All">All Severities</option>
-    <option value="Critical">Critical</option>
-    <option value="High">High</option>
-    <option value="Medium">Medium</option>
-    <option value="Low">Low</option>
-    <option value="Info">Info</option>
-  </select>
-  <span id="filterCount" role="status"></span>
-  <label for="reportTheme">Theme</label>
-  <select id="reportTheme">
-    <option value="system">System</option>
-    <option value="light">Light</option>
-    <option value="dark">Dark</option>
-  </select>
-</div>
-"""
+    out += (
+        '\n<div class="filter-bar">\n'
+        f'  <input type="text" id="searchTitle" placeholder="{html.escape(t.html_search_placeholder, quote=True)}" '
+        f'aria-label="{html.escape(t.html_search_aria, quote=True)}">\n'
+        f'  <select id="filterSeverity" aria-label="{html.escape(t.html_severity_aria, quote=True)}">\n'
+        f'    <option value="All">{html.escape(t.html_all_severities)}</option>\n'
+        f'    <option value="Critical">{html.escape(t.severity_label("Critical"))}</option>\n'
+        f'    <option value="High">{html.escape(t.severity_label("High"))}</option>\n'
+        f'    <option value="Medium">{html.escape(t.severity_label("Medium"))}</option>\n'
+        f'    <option value="Low">{html.escape(t.severity_label("Low"))}</option>\n'
+        f'    <option value="Info">{html.escape(t.severity_label("Info"))}</option>\n'
+        '  </select>\n'
+        f'  <span id="filterCount" role="status" data-count-template="{html.escape(t.html_count_template, quote=True)}"></span>\n'
+        f'  <label for="reportTheme">{html.escape(t.html_theme_label)}</label>\n'
+        '  <select id="reportTheme">\n'
+        f'    <option value="system">{html.escape(t.html_theme_system)}</option>\n'
+        f'    <option value="light">{html.escape(t.html_theme_light)}</option>\n'
+        f'    <option value="dark">{html.escape(t.html_theme_dark)}</option>\n'
+        '  </select>\n'
+        '</div>\n'
+    )
     out += f"<script>{_REPORT_SCRIPT}</script>\n"
+    if info and info.logo:
+        out += f'<img class="logo" alt="Logo" src="data:image/{info.logo_type};base64,{base64.b64encode(info.logo).decode("ascii")}">\n'
     out += html_body
     out += "\n</body>\n</html>"
     return out

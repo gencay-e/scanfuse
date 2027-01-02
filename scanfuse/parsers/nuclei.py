@@ -1,7 +1,6 @@
 import ipaddress
 import json
 import math
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from pydantic import ValidationError
@@ -13,7 +12,9 @@ from scanfuse.parsers.base import (
     clean_ids,
     cve_ids,
     cwe_id,
+    cwe_ids_from_text,
     extract_urls,
+    has_explicit_url_port,
 )
 
 
@@ -28,12 +29,15 @@ class NucleiParser(BaseParser):
         findings = []
         invalid_lines: list[int] = []
         unmatched = False
+        saw_non_empty = False
+        saw_recursion = False
 
         with open(file_path, encoding="utf-8-sig") as f:
             for line_idx, line in enumerate(f, start=1):
                 line = line.strip()
                 if not line:
                     continue
+                saw_non_empty = True
 
                 try:
                     data = json.loads(line)
@@ -44,11 +48,14 @@ class NucleiParser(BaseParser):
                         unmatched = True
                         continue
                     findings.append(self._parse_dict(data))
+                except RecursionError:
+                    saw_recursion = True
+                    invalid_lines.append(line_idx)
                 except (json.JSONDecodeError, ValidationError, ValueError, TypeError, AttributeError):
                     invalid_lines.append(line_idx)
 
         # Nuclei writes an empty file when nothing matched.
-        if not findings and not invalid_lines and (unmatched or not Path(file_path).read_bytes().strip()):
+        if not findings and not invalid_lines and (unmatched or not saw_non_empty):
             return []
         if not findings or invalid_lines:
             # Fallback: maybe it's a JSON array instead of JSONL
@@ -86,9 +93,15 @@ class NucleiParser(BaseParser):
                         except (ValidationError, ValueError, TypeError, AttributeError):
                             pass
                     invalid_lines = []
-                except json.JSONDecodeError:
+                except PartialImportError:
+                    raise
+                except RecursionError:
+                    saw_recursion = True
+                except (json.JSONDecodeError, ValueError):
                     pass
             if not findings:
+                if saw_recursion:
+                    raise RecursionError("JSON nesting is too deep")
                 raise ValueError("Not a valid Nuclei JSON/JSONL file. The file may be cut off. If it is another tool's output, set --format.")
 
         if invalid_lines:
@@ -99,11 +112,19 @@ class NucleiParser(BaseParser):
     @staticmethod
     def _looks_like_nuclei(data: object) -> bool:
         """A Nuclei result has at least one of these keys. Other JSON objects are not findings;
-        Postman and OpenAPI files have an `info` as well."""
+        Postman/OpenAPI files have an `info` as well, and `-stats-json` emits run counters."""
         if not isinstance(data, dict):
             return False
-        return any(key in data for key in ("template-id", "templateID", "matched-at", "matched")) or (
-            "info" in data and not any(key in data for key in ("item", "openapi", "swagger", "paths")))
+        if {"duration", "rps", "requests"} <= data.keys():
+            return False
+        if any(key in data for key in ("template-id", "templateID", "matched-at")):
+            return True
+        matched = data.get("matched")
+        if isinstance(matched, str) and any(token in matched for token in ("://", ":", "/")):
+            return True
+        return isinstance(data.get("info"), dict) and not any(
+            key in data for key in ("item", "openapi", "swagger", "paths")
+        )
 
     def _parse_dict(self, data: dict) -> Finding:
         # Older Nuclei versions used other names.
@@ -142,7 +163,11 @@ class NucleiParser(BaseParser):
             classification = {}
         cvss_score_raw = classification.get("cvss-score")
         try:
-            cvss_score = float(cvss_score_raw) if cvss_score_raw is not None else None
+            cvss_score = (
+                float(cvss_score_raw)
+                if cvss_score_raw is not None and not isinstance(cvss_score_raw, bool)
+                else None
+            )
             if cvss_score is not None and (not math.isfinite(cvss_score) or cvss_score < 0.0 or cvss_score > 10.0):
                 cvss_score = None
         except (ValueError, TypeError, OverflowError):
@@ -168,20 +193,24 @@ class NucleiParser(BaseParser):
             split_endpoint(matched_at) if isinstance(matched_at, str) else (None, None, False)
         )
         port = host_port
-        if port is None and data.get("port") is not None and not isinstance(data.get("port"), bool):
-            try:
-                candidate = int(str(data["port"]).split("/", 1)[0])
-                if 1 <= candidate <= 65535:
-                    port = candidate
-            except ValueError:
-                pass
+        transport = "udp" if str(data.get("protocol") or "").strip().lower() == "udp" else "tcp"
+        raw_port = data.get("port")
+        if port is None and raw_port is not None and not isinstance(raw_port, bool):
+            raw_port_str = str(raw_port)
+            parsed_raw_port = _ascii_port(raw_port_str)
+            if parsed_raw_port is not None:
+                port = parsed_raw_port
+                if "/" in raw_port_str:
+                    suffix = raw_port_str.split("/", 1)[1].strip().lower()
+                    if suffix in {"tcp", "udp"}:
+                        transport = suffix
         # `host` and `port` are the target. What was checked can have another port on the same host:
         # a template with its own port (`{{Host}}:8009`) or a redirect to https.
         same_host = matched_host and matched_host.casefold() in {str(n).casefold() for n in (host_val, ip) if n}
         if same_host or port is None:
             if matched_port is not None:
                 port = matched_port
-            elif matched_is_url and matched_host:
+            elif matched_is_url and matched_host and not has_explicit_url_port(str(matched_at)):
                 port = 443 if str(matched_at).strip().lower().startswith("https:") else 80
         if port is None:
             for endpoint in (matched_at, host_raw):
@@ -189,14 +218,14 @@ class NucleiParser(BaseParser):
                     try:
                         parsed_endpoint = urlsplit(endpoint.strip())
                         if (parsed_endpoint.scheme in {"http", "https"} and parsed_endpoint.hostname
-                                and parsed_endpoint.port is None):
+                                and not has_explicit_url_port(endpoint)):
                             port = 443 if parsed_endpoint.scheme == "https" else 80
                             break
                     except ValueError:
                         continue
 
         if not ip and host_val:
-            if not host_is_url and _is_ip(host_val):
+            if _is_ip(host_val):
                 ip = host_val
             else:
                 ip = "unknown"
@@ -248,7 +277,14 @@ class NucleiParser(BaseParser):
             evidence_list.append(Evidence(type="matcher", data="\n".join(details)))
 
         cwe_raw = classification.get("cwe-id")
-        cwes = [cwe_id(c) for c in cwe_raw] if isinstance(cwe_raw, list) else [cwe_id(cwe_raw)]
+        cwe_items = cwe_raw if isinstance(cwe_raw, list) else [cwe_raw]
+        cwes: list[str] = []
+        for c in cwe_items:
+            normalized = cwe_id(c)
+            if normalized:
+                cwes.append(normalized)
+            else:
+                cwes.extend(cwe_ids_from_text(c))
         identifiers = clean_ids(
             f"nuclei-template:{template_id}" if data.get("template-id") else None,
             cve_ids(classification.get("cve-id")) or cve_ids(template_id),
@@ -276,7 +312,7 @@ class NucleiParser(BaseParser):
             evidence=evidence_list,
             identifiers=identifiers,
             references=extract_urls(info.get("reference")),
-            port=f"{port}/tcp" if port is not None else None,
+            port=f"{port}/{transport}" if port is not None else None,
             source_tool="nuclei"
         )
 
@@ -298,6 +334,15 @@ def _is_ip(value: str) -> bool:
         return False
 
 
+def _ascii_port(value: str) -> int | None:
+    text = value.split("/", 1)[0]
+    if text.isascii() and text.isdigit() and len(text) <= 5:
+        candidate = int(text)
+        if 1 <= candidate <= 65535:
+            return candidate
+    return None
+
+
 def split_endpoint(raw: str) -> tuple[str | None, int | None, bool]:
     """Return `(host, port, is_http_url)` from a URL or network `host:port` string."""
     text = raw.strip()
@@ -314,17 +359,18 @@ def split_endpoint(raw: str) -> tuple[str | None, int | None, bool]:
             port = parsed.port
         except ValueError:
             port = None
+        if port is not None and not 1 <= port <= 65535:
+            port = None
         return hostname, port, is_http
     if text.startswith("["):
         if "]:" in text:
             host_part, _, port_part = text[1:].partition("]:")
-            if port_part.isdigit() and 1 <= int(port_part) <= 65535:
-                return host_part or None, int(port_part), False
-            return host_part or None, None, False
+            return host_part or None, _ascii_port(port_part), False
         if text.endswith("]"):
             return text[1:-1] or None, None, False
     if text.count(":") == 1:
         host_part, _, port_part = text.partition(":")
-        if port_part.isdigit() and 1 <= int(port_part) <= 65535:
-            return host_part or None, int(port_part), False
+        port_num = _ascii_port(port_part)
+        if port_num is not None:
+            return host_part or None, port_num, False
     return text, None, False

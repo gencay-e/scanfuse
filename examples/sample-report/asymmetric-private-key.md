@@ -4,6 +4,11 @@
 
 **Source**: trivy
 
+**Affected**:
+
+- local lib/insecurity.ts (line 23 to line 23)
+
+
 **Identifiers**: trivy-rule:private-key
 
 ## Description

@@ -14,7 +14,8 @@ JSON_SCHEMA_VERSION = 2
 
 def export_json(output_dir: Path, findings: list[Finding], errors: list[dict[str, str]] | None,
                 replace: bool, *, scope: dict[str, Any], baseline_comparison: dict[str, Any] | None,
-                resolved: list[Finding]) -> list[str]:
+                resolved: list[Finding], notes: list[str] | None = None,
+                triaged: list[Finding] | None = None) -> list[str]:
     """Export findings to report.json.
 
     Format (schema_version 2): an object with `schema_version`, `tool_version`, `complete`
@@ -37,10 +38,12 @@ def export_json(output_dir: Path, findings: list[Finding], errors: list[dict[str
             "scope": scope,
             "baseline_comparison": baseline_comparison,
             "errors": errors,
+            **({"notes": list(notes)} if notes else {}),
             "findings": [f.model_dump() for f in findings],
             "resolved": [f.model_dump() for f in resolved],
+            **({"triaged": [f.model_dump() for f in triaged]} if triaged else {}),
         }
-        (staging / "report.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+        (staging / "report.json").write_text(json.dumps(data, indent=2), encoding="utf-8", newline="\n")
         return ["report.json"]
 
     return publish(output_dir, "json", produce, replace)

@@ -9,6 +9,13 @@
 **Affected**:
 
 - 10.2.100.1 /demo/XSS-reflected.php
+- 10.2.100.1 /demo/LDAPInjection.php
+- 10.2.100.1 /demo/EvalInjection.php
+- 10.2.100.1 /demo/SQLI.php
+- 10.2.100.1 /demo/XSS-cookie.php
+- 10.2.100.1 /demo/XPathInjection.php
+- 10.2.100.1 /demo/FormatString.php
+- 10.2.100.1 /demo/OSCommandInjection.php
 
 
 **Identifiers**: zap-plugin:10014
@@ -57,12 +64,75 @@ Check the HTTP Referer header to see if the request originated from an expected 
 
 
 ## Evidence
-### http-request
+### http-request (zap)
 
 Source: zap; Hosts: 10.2.100.1
 
 ```
 Request: http://10.2.100.1/demo/XSS-reflected.php
+```
+
+
+### http-request (zap)
+
+Source: zap; Hosts: 10.2.100.1
+
+```
+Request: http://10.2.100.1/demo/LDAPInjection.php
+```
+
+
+### http-request (zap)
+
+Source: zap; Hosts: 10.2.100.1
+
+```
+Request: http://10.2.100.1/demo/EvalInjection.php
+```
+
+
+### http-request (zap)
+
+Source: zap; Hosts: 10.2.100.1
+
+```
+Request: http://10.2.100.1/demo/SQLI.php
+```
+
+
+### http-request (zap)
+
+Source: zap; Hosts: 10.2.100.1
+
+```
+Request: http://10.2.100.1/demo/XSS-cookie.php
+```
+
+
+### http-request (zap)
+
+Source: zap; Hosts: 10.2.100.1
+
+```
+Request: http://10.2.100.1/demo/XPathInjection.php
+```
+
+
+### http-request (zap)
+
+Source: zap; Hosts: 10.2.100.1
+
+```
+Request: http://10.2.100.1/demo/FormatString.php
+```
+
+
+### http-request (zap)
+
+Source: zap; Hosts: 10.2.100.1
+
+```
+Request: http://10.2.100.1/demo/OSCommandInjection.php
 ```
 
 

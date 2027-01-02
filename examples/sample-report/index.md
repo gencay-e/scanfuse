@@ -9,14 +9,15 @@ This report is filtered: only severity Medium and higher.
 
 
 ## Executive Summary
-Total Findings: 50
+Total Findings: 39 (50 occurrences)
+
 
 ### Risk Matrix
 | Severity | Count |
 |----------|-------|
 | Critical | 1 |
-| High     | 16 |
-| Medium   | 33 |
+| High     | 13 |
+| Medium   | 25 |
 | Low      | 0 |
 | Info     | 0 |
 
@@ -28,10 +29,7 @@ Total Findings: 50
 - [High] [Attacker can cause Kyverno user to unintentionally consume insecure image](attacker-can-cause-kyverno-user-to-unintentionally-consume-insecure-image.md) (Source: trivy, 1 host)
 - [High] [Cilium has insecure IPsec transport encryption](cilium-has-insecure-ipsec-transport-encryption.md) (Source: trivy, 1 host)
 - [High] [Cilium leaks sensitive information in cilium-bugtool](cilium-leaks-sensitive-information-in-cilium-bugtool.md) (Source: trivy, 1 host)
-- [High] [Cross Site Scripting](cross-site-scripting.md) at /demo/EvalInjection2.php \[command parameter\] (Source: zap, 1 host)
-- [High] [Cross Site Scripting](cross-site-scripting-1.md) at /demo/XSS-reflected2.php \[username parameter\] (Source: zap, 1 host)
-- [High] [Cross Site Scripting](cross-site-scripting-2.md) at /demo/XPathInjection2.php \[username parameter\] (Source: zap, 1 host)
-- [High] [Cross Site Scripting](cross-site-scripting-3.md) at /demo/XPathInjection2.php \[password parameter\] (Source: zap, 1 host)
+- [High] [Cross Site Scripting](cross-site-scripting.md) at 4 locations (Source: zap, 1 host)
 - [High] [External service interaction (DNS)](external-service-interaction-dns.md) at / (Source: burp, 1 host)
 - [High] [Intermittent HTTP policy bypass](intermittent-http-policy-bypass.md) (Source: trivy, 1 host)
 - [High] [Kyverno's PolicyException objects can be created in any namespace by default](kyverno-s-policyexception-objects-can-be-created-in-any-namespace-by-default.md) (Source: trivy, 1 host)
@@ -42,20 +40,12 @@ Total Findings: 50
 - [Medium] [Cilium's CIDR deny policies may not take effect when a more narrow CIDR allow is present](cilium-s-cidr-deny-policies-may-not-take-effect-when-a-more-narrow-cidr-allow-is-present.md) (Source: trivy, 1 host)
 - [Medium] [cosign: Malicious artifects can cause machine-wide denial of service](cosign-malicious-artifects-can-cause-machine-wide-denial-of-service.md) (Source: trivy, 1 host)
 - [Medium] [cosign: Malicious attachments can cause system-wide denial of service](cosign-malicious-attachments-can-cause-system-wide-denial-of-service.md) (Source: trivy, 1 host)
-- [Medium] [Cross Site Request Forgery](cross-site-request-forgery.md) at /demo/XSS-reflected.php (Source: zap, 1 host)
-- [Medium] [Cross Site Request Forgery](cross-site-request-forgery-1.md) at /demo/LDAPInjection.php (Source: zap, 1 host)
-- [Medium] [Cross Site Request Forgery](cross-site-request-forgery-2.md) at /demo/EvalInjection.php (Source: zap, 1 host)
-- [Medium] [Cross Site Request Forgery](cross-site-request-forgery-3.md) at /demo/SQLI.php (Source: zap, 1 host)
-- [Medium] [Cross Site Request Forgery](cross-site-request-forgery-4.md) at /demo/XSS-cookie.php (Source: zap, 1 host)
-- [Medium] [Cross Site Request Forgery](cross-site-request-forgery-5.md) at /demo/XPathInjection.php (Source: zap, 1 host)
-- [Medium] [Cross Site Request Forgery](cross-site-request-forgery-6.md) at /demo/FormatString.php (Source: zap, 1 host)
-- [Medium] [Cross Site Request Forgery](cross-site-request-forgery-7.md) at /demo/OSCommandInjection.php (Source: zap, 1 host)
+- [Medium] [Cross Site Request Forgery](cross-site-request-forgery.md) at 8 locations (Source: zap, 1 host)
 - [Medium] [Directory browsing](directory-browsing.md) at /demo/DirectoryIndexing/ (Source: zap, 1 host)
 - [Medium] [go-retryablehttp: url might write sensitive information to log file](go-retryablehttp-url-might-write-sensitive-information-to-log-file.md) (Source: trivy, 1 host)
 - [Medium] [golang: net/http, x/net/http2: unlimited number of CONTINUATION frames causes DoS](golang-net-http-x-net-http2-unlimited-number-of-continuation-frames-causes-dos.md) (Source: trivy, 1 host)
 - [Medium] [jose-go: improper handling of highly compressed data](jose-go-improper-handling-of-highly-compressed-data.md) (Source: trivy, 1 host)
 - [Medium] [JWT token](jwt-token.md) (Source: trivy, 1 host)
-- [Medium] [JWT token](jwt-token-1.md) (Source: trivy, 1 host)
 - [Medium] [Kyverno resource with a deletionTimestamp may allow policy circumvention](kyverno-resource-with-a-deletiontimestamp-may-allow-policy-circumvention.md) (Source: trivy, 1 host)
 - [Medium] [kyverno seccomp control can be circumvented](kyverno-seccomp-control-can-be-circumvented.md) (Source: trivy, 1 host)
 - [Medium] [Kyverno vulnerable due to usage of insecure cipher](kyverno-vulnerable-due-to-usage-of-insecure-cipher.md) (Source: trivy, 1 host)

@@ -41,6 +41,25 @@ def looks_like_utf16_le(raw: bytes) -> bool:
     return len(raw) >= 4 and odd_nuls > len(raw) // 4 and even_nuls * 4 < odd_nuls
 
 
+HTTP_METHOD_PREFIX = re.compile(
+    r"^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|TRACE|CONNECT|TRACK|DEBUG|SEARCH|REPORT|PROPFIND|PROPPATCH|MKCOL|COPY|MOVE|LOCK|UNLOCK)\s+(\S.*)$"
+)
+
+
+def has_explicit_url_port(text: str) -> bool:
+    """Return True when a URL authority explicitly specifies a non-empty port (even if invalid like :0 or :99999)."""
+    from urllib.parse import urlsplit
+
+    try:
+        netloc = urlsplit(text.strip()).netloc
+    except ValueError:
+        return False
+    hostport = netloc.rsplit("@", 1)[-1]
+    if hostport.startswith("["):
+        return "]:" in hostport and bool(hostport.partition("]:")[2])
+    return ":" in hostport and bool(hostport.rpartition(":")[2])
+
+
 def decode_scan_text(raw: bytes, complete: bool = True) -> str:
     """Text of a scanner file: UTF-16 with a byte order mark, UTF-8 with or without BOM,
     UTF-16 little endian without BOM (detected via NUL pattern or on decode fallback), otherwise
@@ -88,13 +107,11 @@ class _TextExtractor(HTMLParser):
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
+        setattr(self, "CDATA_CONTENT_ELEMENTS", ())
         self.parts: list[str] = []
-        self._skip = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in ("script", "style"):
-            self._skip += 1
-        elif tag == "br":
+        if tag == "br":
             self.parts.append("\n")
         elif tag == "li":
             self.parts.append("\n- ")
@@ -104,27 +121,61 @@ class _TextExtractor(HTMLParser):
             self.parts.append("\n\n")
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in ("script", "style") and self._skip:
-            self._skip -= 1
-        elif tag in ("td", "th"):
+        if tag in ("td", "th"):
             self.parts.append(" ")
         elif tag in self._BLOCK or tag == "li":
             self.parts.append("\n")
 
     def handle_data(self, data: str) -> None:
-        if not self._skip:
-            self.parts.append(data)
+        self.parts.append(data)
+
+
+_SCRIPT_STYLE_RES = tuple(
+    (
+        re.compile(rf'<{tag}\b(?:"[^"<]*"|\'[^\'<]*\'|[^<>"\'])*>', re.IGNORECASE),
+        re.compile(rf"</{tag}\b[^<>]*>", re.IGNORECASE),
+    )
+    for tag in ("script", "style")
+)
 
 
 def html_to_text(value: object) -> str:
     """Plain text from a field that may contain HTML tags or HTML entities.
 
-    Line breaks and list items are kept. Scripts are dropped. Text without markup is returned
-    with entities decoded and surrounding space removed.
+    Line breaks and list items are kept. Paired script/style blocks are dropped. Unpaired
+    script/style tags are removed without swallowing the remaining text.
     """
     text = "" if value is None else str(value)
     if "<" not in text and "&" not in text:
         return text.strip()
+    for _ in range(16):
+        lower_text = text.lower()
+        if not any(tok in lower_text for tok in ("<script", "<style", "</script", "</style")):
+            break
+        updated = text
+        for open_re, close_re in _SCRIPT_STYLE_RES:
+            out: list[str] = []
+            pos = 0
+            no_close = False
+            while True:
+                start_m = open_re.search(updated, pos)
+                if not start_m:
+                    out.append(updated[pos:])
+                    break
+                out.append(updated[pos:start_m.start()])
+                if no_close:
+                    pos = start_m.end()
+                    continue
+                end_m = close_re.search(updated, start_m.end())
+                if end_m:
+                    pos = end_m.end()
+                else:
+                    no_close = True
+                    pos = start_m.end()
+            updated = close_re.sub("", "".join(out))
+        if updated == text:
+            break
+        text = updated
     parser = _TextExtractor()
     parser.feed(text)
     parser.close()
@@ -207,7 +258,7 @@ def cve_ids(value: object) -> list[str]:
 def cwe_id(value: object) -> str | None:
     """Return 'CWE-<n>' for a numeric or 'CWE-n' value, otherwise None."""
     text = str(value or "").strip().upper().removeprefix("CWE-")
-    return f"CWE-{text}" if text.isdigit() and int(text) > 0 else None
+    return f"CWE-{int(text)}" if text.isascii() and text.isdigit() and len(text) <= 5 and int(text) > 0 else None
 
 
 def clean_text(value: object) -> str:
@@ -238,10 +289,14 @@ class BaseParser(ABC):
 def package_name(name: str, purl: object) -> str:
     """The name of a package as every scanner should write it. The package URL settles two cases:
     Java (Trivy writes `group:artifact`, Grype only `artifact`) and Python (`My_Pkg`, `my-pkg`)."""
-    text = unquote(purl).split("?")[0].split("#")[0] if isinstance(purl, str) else ""
-    path = text.rpartition("@")[0] or text
-    if path.startswith("pkg:maven/"):
-        return ":".join(part for part in path.removeprefix("pkg:maven/").rsplit("/", 1) if part) or name
-    if path.startswith("pkg:pypi/"):
+    if not isinstance(purl, str):
+        return name
+    raw = purl.split("#", 1)[0].split("?", 1)[0]
+    path = raw.rpartition("@")[0] or raw
+    lower = path.lower()
+    if lower.startswith("pkg:maven/"):
+        body = path[len("pkg:maven/"):]
+        return ":".join(unquote(part) for part in body.rsplit("/", 1) if part) or name
+    if lower.startswith("pkg:pypi/"):
         return re.sub(r"[-_.]+", "-", name).lower()
     return name

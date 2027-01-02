@@ -29,7 +29,7 @@ Change RDP encryption level to one of :
 
 ### nessus
 
-**Severity**: Medium, **CVSS Score**: 4.3 (CVSS2#AV:N/AC:M/Au:N/C:P/I:N/A:N)
+**Severity**: Medium, **CVSS Score**: 4.3 (CVSS2#AV:N/AC:M/Au:N/C:P/I:N/A:N), **Hosts**: 10.31.112.24 (qa3app04)
 
 The remote host is using weak cryptography.
 
@@ -49,7 +49,7 @@ Change RDP encryption level to one of :
 
 ### nessus
 
-**Severity**: Medium, **CVSS Score**: 4.3 (CVSS2#AV:N/AC:M/Au:N/C:P/I:N/A:N)
+**Severity**: Medium, **CVSS Score**: 4.3 (CVSS2#AV:N/AC:M/Au:N/C:P/I:N/A:N), **Hosts**: 10.31.112.23 (qa3app03)
 
 The remote host is using weak cryptography.
 

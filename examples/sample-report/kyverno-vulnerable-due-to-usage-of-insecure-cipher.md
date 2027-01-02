@@ -4,6 +4,11 @@
 
 **Source**: trivy
 
+**Affected**:
+
+- local go.mod
+
+
 **Identifiers**: GHSA-hgv6-w7r3-w4qw
 
 ## Description

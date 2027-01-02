@@ -154,6 +154,7 @@ _FENCE = re.compile(r"```[^\n]*\n[\s\S]*?\n```")
 @example(text="a\x0b#x")
 @example(text="a\x85#x")
 @example(text="a\u2028#x")
+@example(text="\x1f#")
 @given(st.text(max_size=200))
 def test_md_escape_and_md_text_neutralize_raw_tags_and_headings(text: str) -> None:
     escaped = md_escape(text)
@@ -163,8 +164,9 @@ def test_md_escape_and_md_text_neutralize_raw_tags_and_headings(text: str) -> No
     assert "<" not in body
     assert ">" not in body
     # Inside a complete code fence the text is literal code and cannot form a heading.
+    # Only spaces and tabs may precede a heading marker; after other blanks it is plain text.
     for line in _FENCE.sub("", body).splitlines():
-        assert not line.lstrip().startswith("#")
+        assert not line.lstrip(" \t").startswith("#")
     for line in escaped.splitlines():
         assert not line.lstrip().startswith("#")
 

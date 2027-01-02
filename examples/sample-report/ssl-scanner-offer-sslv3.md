@@ -20,7 +20,7 @@ The host uses SSLv3, which is a weak encryption scheme broken by the POODLE atta
 SSLv3 should never be enabled on production systems.
 
 ## Hosts
-- 127.0.0.1 (127.0.0.1)
+- 127.0.0.1
 
 
 ## Evidence

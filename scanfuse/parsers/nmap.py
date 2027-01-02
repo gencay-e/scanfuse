@@ -30,7 +30,7 @@ def _best_os_guess(host_elem: ET.Element) -> str | None:
 
 def _script_result(script: ET.Element) -> tuple[str, str]:
     """Return the script id and its output, falling back to the text or structured child elements."""
-    output = script.get("output", "") or (script.text or "").strip()
+    output = (script.get("output") or "").strip() or (script.text or "").strip()
     if not output:
         output = "; ".join(
             (f"{e.get('key')}: " if e.get("key") else "") + (e.text or "")
@@ -53,10 +53,14 @@ class NmapParser(BaseParser):
             except StopIteration:
                 raise ValueError("Empty XML file")
 
+            if "}" in root.tag:
+                root.tag = root.tag.rsplit("}", 1)[-1]
             if root.tag != "nmaprun":
                 raise ValueError("Not a valid Nmap XML file (missing <nmaprun> root tag)")
 
             for event, host_elem in context:
+                if event == "start" and "}" in host_elem.tag:
+                    host_elem.tag = host_elem.tag.rsplit("}", 1)[-1]
                 if event == "end" and host_elem.tag == "finished":
                     exit_state = (host_elem.get("exit") or "").strip().lower()
                     if exit_state and exit_state != "success":
@@ -66,8 +70,12 @@ class NmapParser(BaseParser):
                 elif event == "end" and host_elem.tag == "host":
                     status = host_elem.find("status")
                     if host_elem.get("timedout") == "true":
-                        address = host_elem.find("address")
-                        timed_out.append((address.get("addr") if address is not None else None) or "unknown")
+                        addresses = host_elem.findall("address")
+                        chosen = next(
+                            (addr.get("addr") for addr in addresses if addr.get("addrtype") in ("ipv4", "ipv6") and addr.get("addr")),
+                            next((addr.get("addr") for addr in addresses if addr.get("addr")), None),
+                        )
+                        timed_out.append(chosen or "unknown")
                     if status is not None and status.get("state") != "up":
                         host_elem.clear()
                         root.clear()
@@ -75,8 +83,8 @@ class NmapParser(BaseParser):
 
                     ip = ""
                     for address in host_elem.findall("address"):
-                        if address.get("addrtype") in ("ipv4", "ipv6"):
-                            ip = address.get("addr")
+                        if address.get("addrtype") in ("ipv4", "ipv6") and (addr := (address.get("addr") or "").strip()):
+                            ip = addr
                             break
 
                     if not ip:
@@ -201,18 +209,24 @@ class NmapParser(BaseParser):
                                 evidence=[Evidence(type="scan-script", data=script_output.strip())],
                                 source_tool="nmap",
                             ))
+                    host_elem.clear()
+                    root.clear()
 
         except ET.ParseError as e:
             message = f"Invalid XML in {file_path}: {e}"
+            if timed_out:
+                names = ", ".join(timed_out[:5]) + (" ..." if len(timed_out) > 5 else "")
+                message += f"; Nmap gave up on {len(timed_out)} host(s) after --host-timeout: {names}"
             if findings:
                 raise PartialImportError(message, findings) from e
             raise ValueError(message) from e
         except OSError as e:
             raise ValueError(f"File I/O error reading {file_path}: {e}")
 
-        if timed_out and not abort_error:
+        if timed_out:
             names = ", ".join(timed_out[:5]) + (" ..." if len(timed_out) > 5 else "")
-            abort_error = f"Nmap gave up on {len(timed_out)} host(s) after --host-timeout: {names}"
+            timeout_msg = f"Nmap gave up on {len(timed_out)} host(s) after --host-timeout: {names}"
+            abort_error = f"{abort_error}; {timeout_msg}" if abort_error else timeout_msg
         if abort_error:
             if findings:
                 raise PartialImportError(abort_error, findings)

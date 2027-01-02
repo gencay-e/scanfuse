@@ -89,9 +89,7 @@ jobs:
         run: |
           python -m pip install uv pip-audit
           uv export --locked --no-dev --no-emit-project --no-hashes -o requirements.txt
-          # Pillow comes with fpdf2. CVE-2026-137940 is a crash in ImageMath, which neither fpdf2 nor
-          # scanfuse uses. Remove the exception once Pillow 13.1.0 is on PyPI and in uv.lock.
-          pip-audit -r requirements.txt --no-deps --disable-pip --ignore-vuln CVE-2026-137940
+          pip-audit -r requirements.txt --no-deps --disable-pip
 
   standalone:
     name: Standalone program (${{ matrix.name }})
@@ -211,12 +209,18 @@ jobs:
         shell: bash
         run: |
           work="$RUNNER_TEMP/schema-check"
+          mkdir -p "$work"
           samples="tests/fixtures/dummy_zap.xml tests/fixtures/dummy_nessus.xml tests/fixtures/public/extended/semgrep.json tests/fixtures/public/extended/codeql.sarif"
-          # A plain report and a retest against it with the same scanners, where Nmap no longer
-          # reports one port (fills scope, baseline_comparison and resolved).
+          # A plain report, a retest, a run with --config and --merge-packages, and an incomplete run.
+          printf 'overrides:\n  - source_tool: zap\n    severity: Medium\n' > "$work/rules.yaml"
+          printf '{"bad":' > "$work/broken.json"
           uv run scanfuse $samples tests/fixtures/dummy_nmap_clean.xml --format-out json -o "$work/initial"
           uv run scanfuse $samples tests/fixtures/dummy_nmap_dirty.xml --baseline "$work/initial/report.json" --format-out json -o "$work/retest"
-          uv run python - "$work/initial/report.json" "$work/retest/report.json" <<'PY'
+          uv run scanfuse $samples tests/fixtures/public/trivy_mix.json --config "$work/rules.yaml" --merge-packages --format-out json -o "$work/configured"
+          rc=0
+          uv run scanfuse $samples "$work/broken.json" --format-out json -o "$work/incomplete" || rc=$?
+          test "$rc" -eq 1
+          uv run python - "$work/initial/report.json" "$work/retest/report.json" "$work/configured/report.json" "$work/incomplete/report.json" <<'PY'
           import json
           import sys
 
@@ -232,6 +236,9 @@ jobs:
               errors = sorted(validator.iter_errors(report), key=lambda error: list(error.path))
               for error in errors:
                   print(f"{path}: {list(error.path)}: {error.message}")
+              if path.endswith("/incomplete/report.json") and (report.get("complete") is not False or not report.get("errors")):
+                  print(f"{path}: expected complete=false and non-empty errors")
+                  failed = True
               print(f"{path}: {len(report['findings'])} findings, {len(errors)} schema errors")
               failed = failed or bool(errors)
           sys.exit(1 if failed else 0)

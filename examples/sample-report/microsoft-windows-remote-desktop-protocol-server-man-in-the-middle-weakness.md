@@ -32,7 +32,7 @@ This flaw exists because the RDP server stores a hardcoded RSA private key in th
 
 ### nessus
 
-**Severity**: Medium, **CVSS Score**: 5.1 (CVSS2#AV:N/AC:H/Au:N/C:P/I:P/A:P)
+**Severity**: Medium, **CVSS Score**: 5.1 (CVSS2#AV:N/AC:H/Au:N/C:P/I:P/A:P), **Hosts**: 10.31.112.24 (qa3app04)
 
 It may be possible to get access to the remote host.
 
@@ -49,7 +49,7 @@ This flaw exists because the RDP server stores a hardcoded RSA private key in th
 
 ### nessus
 
-**Severity**: Medium, **CVSS Score**: 5.1 (CVSS2#AV:N/AC:H/Au:N/C:P/I:P/A:P)
+**Severity**: Medium, **CVSS Score**: 5.1 (CVSS2#AV:N/AC:H/Au:N/C:P/I:P/A:P), **Hosts**: 10.31.112.23 (qa3app03)
 
 It may be possible to get access to the remote host.
 

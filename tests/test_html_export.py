@@ -81,3 +81,23 @@ def test_html_preserves_tables_links_evidence_and_filter_controls(tmp_path):
     assert "&amp;lt;" not in text
     assert "<code>&lt;script&gt;alert(1)&lt;/script&gt;\n```\n</code>" in text
     assert "function filterFindings()" in text
+
+
+@pytest.mark.parametrize("language, high, low", [("en", "High", "Low"), ("de", "Hoch", "Niedrig")])
+def test_severity_labels_are_colored(tmp_path, language, high, low):
+    findings = [
+        Finding(title="First", severity="High", description="Text", source_tool="test"),
+        Finding(title="Second", severity="Low", description="- [High] plain\n- [High] <a href=\"#x\">y</a>",
+                source_tool="test"),
+    ]
+    engine = ScanfuseEngine(str(tmp_path))
+    engine.language = language
+    engine.export_findings(findings)
+    text = (tmp_path / "report.html").read_text(encoding="utf-8")
+    # Each label: findings overview, risk matrix, and the finding itself. Scanner text gets none.
+    assert text.count(f'<span class="sev sev-high">{high}</span>') == 3
+    assert text.count(f'<span class="sev sev-low">{low}</span>') == 3
+    assert f'<li><span class="sev sev-high">{high}</span> <a href="#first"' in text
+    assert f'<td><span class="sev sev-high">{high}</span></td>' in text
+    # The Markdown files keep the plain text.
+    assert "class=" not in (tmp_path / "index.md").read_text(encoding="utf-8")

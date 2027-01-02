@@ -40,9 +40,9 @@ def _cvss_major(version: object, vector: str | None, legacy_major: int | None) -
     return 0
 
 
-def _select_grype_cvss(vulnerability: dict[str, Any]) -> tuple[float | None, str | None]:
-    """Pick one CVSS entry: highest version (4 > 3 > 2 > unknown), then highest valid score,
-    then report order. Score and vector always come from the same entry."""
+def _select_grype_cvss_entry(vulnerability: dict[str, Any]) -> tuple[int, float | None, str | None]:
+    """Pick one CVSS entry keeping its major version: highest version (4 > 3 > 2 > unknown), then
+    highest valid score, then report order. Score and vector always come from the same entry."""
     candidates: list[tuple[int, float | None, str | None]] = []
     for key, legacy_major in (("cvss", None), ("cvssData", None), ("cvssV3", 3), ("cvssV2", 2)):
         raw_cvss = vulnerability.get(key)
@@ -54,7 +54,7 @@ def _select_grype_cvss(vulnerability: dict[str, Any]) -> tuple[float | None, str
                 continue
             metrics = as_dict(entry.get("metrics"))
             score = metrics.get("baseScore") if "baseScore" in metrics else entry.get("baseScore")
-            vector = entry.get("vector")
+            vector = entry.get("vector") or entry.get("vectorString")
             vector_str = vector.strip() if isinstance(vector, str) and vector.strip() else None
             numeric_score: float | None = None
             if isinstance(score, (int, float)) and not isinstance(score, bool):
@@ -71,20 +71,26 @@ def _select_grype_cvss(vulnerability: dict[str, Any]) -> tuple[float | None, str
         if score_value is not None and (best is None or (major, score_value) > (best[0], best[1])):
             best = (major, score_value, vector_value)
     if best is not None:
-        return best[1], best[2]
+        return best
     # No valid score: keep the vector of the highest version, first in report order.
     vector_best: tuple[int, str] | None = None
     for major, _, vector_value in candidates:
         if vector_value is not None and (vector_best is None or major > vector_best[0]):
             vector_best = (major, vector_value)
-    return None, vector_best[1] if vector_best else None
+    return (vector_best[0], None, vector_best[1]) if vector_best else (0, None, None)
+
+
+def _select_grype_cvss(vulnerability: dict[str, Any]) -> tuple[float | None, str | None]:
+    """Pick one CVSS score and vector from a Grype vulnerability entry."""
+    _, score, vector = _select_grype_cvss_entry(vulnerability)
+    return score, vector
 
 
 class GrypeParser(BaseParser):
     def parse(self, file_path: str) -> list[Finding]:
         try:
             data = json.loads(Path(file_path).read_text(encoding="utf-8-sig"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
             raise ValueError(f"Invalid Grype/Syft JSON: {exc}") from exc
         payload: dict[str, Any] = data if isinstance(data, dict) else {}
         matches = payload.get("matches")
@@ -99,7 +105,7 @@ class GrypeParser(BaseParser):
         target = source_info.get("target")
         if isinstance(target, dict):
             target = target.get("userInput") or target.get("imageID") or target.get("path")
-        target_name = str(target or source_info.get("name") or source_info.get("imageName") or "image")
+        target_name = str(target or source_info.get("name") or source_info.get("imageName") or "image").strip() or "image"
         # As for Trivy: a scan of the current directory is local, anything else has a name.
         asset = Host(ip="local", hostname="filesystem") if target_name in {".", "./", ".\\"} \
             else Host(ip="unknown", hostname=target_name)
@@ -117,19 +123,46 @@ class GrypeParser(BaseParser):
             package = str(artifact.get("name") or "unknown package")
             version = artifact.get("version")
             pkg_version = str(version) if version is not None else None
-            severity = severity_map.get(str(vulnerability.get("severity") or "UNKNOWN").upper(), "Info")
-            description = str(vulnerability.get("description") or f"{vuln_id} affects {package}")
+            severity = severity_map.get(str(vulnerability.get("severity") or "UNKNOWN").strip().upper(), "Info")
+            related = match.get("relatedVulnerabilities")
+            related_dicts = [item for item in related if isinstance(item, dict)] if isinstance(related, list) else []
+            related_ids = [item.get("id") for item in related_dicts]
+            description = str(
+                vulnerability.get("description")
+                or next((item.get("description") for item in related_dicts if item.get("description")), None)
+                or f"{vuln_id} affects {package}"
+            )
             cve_list = cve_ids(vuln_id)
             cvss_score, cvss_vector = _select_grype_cvss(vulnerability)
+            if cvss_score is None and related_dicts:
+                rel_best_score: tuple[int, float, str | None] | None = None
+                rel_best_vec: tuple[int, str] | None = None
+                for rel in related_dicts:
+                    r_major, r_score, r_vec = _select_grype_cvss_entry(rel)
+                    if r_score is not None and (rel_best_score is None or (r_major, r_score) > (rel_best_score[0], rel_best_score[1])):
+                        rel_best_score = (r_major, r_score, r_vec)
+                    elif r_vec is not None and (rel_best_vec is None or r_major > rel_best_vec[0]):
+                        rel_best_vec = (r_major, r_vec)
+                if rel_best_score is not None:
+                    cvss_score, cvss_vector = rel_best_score[1], rel_best_score[2]
+                elif cvss_vector is None and rel_best_vec is not None:
+                    cvss_vector = rel_best_vec[1]
             fix_versions = as_dict(vulnerability.get("fix")).get("versions")
-            fixed_in = " or ".join(str(v) for v in fix_versions) if isinstance(fix_versions, list) else ""
+            cleaned_versions = [
+                text
+                for v in fix_versions
+                if v is not None and not isinstance(v, bool) and (text := str(v).strip())
+            ] if isinstance(fix_versions, list) else []
+            fixed_in = " or ".join(cleaned_versions)
             installed = f" from {pkg_version}" if pkg_version else ""
             remediation = f"Update {package}{installed} to {fixed_in}." if fixed_in else None
-            related = match.get("relatedVulnerabilities")
-            related_ids = [item.get("id") for item in related if isinstance(item, dict)] \
-                if isinstance(related, list) else []
-            raw_cwes = vulnerability.get("cwes")
-            cwes = cwe_ids_from_text(*(as_dict(item).get("cwe") for item in raw_cwes)) if isinstance(raw_cwes, list) else []
+            cwe_inputs: list[object] = []
+            for source_obj in (vulnerability, *related_dicts):
+                raw_cwes = source_obj.get("cwes")
+                if isinstance(raw_cwes, list):
+                    for item in raw_cwes:
+                        cwe_inputs.append(item.get("cwe") if isinstance(item, dict) else item)
+            cwes = cwe_ids_from_text(*cwe_inputs)
             locations = artifact.get("locations")
             paths = [str(place["path"]) for place in locations if isinstance(place, dict) and place.get("path")] \
                 if isinstance(locations, list) else []
@@ -143,7 +176,11 @@ class GrypeParser(BaseParser):
                     f"{package} {pkg_version or ''}".strip(), *(f"Path: {path}" for path in paths)]))],
                 source_tool="grype",
                 identifiers=clean_ids(vuln_id, cve_list, related_ids, cwes),
-                references=extract_urls(vulnerability.get("urls"), vulnerability.get("links")),
+                references=extract_urls(
+                    vulnerability.get("urls"), vulnerability.get("links"),
+                    *(item.get("urls") for item in related_dicts),
+                    *(item.get("links") for item in related_dicts),
+                ),
                 cvss_vector=cvss_vector,
                 cvss_score=cvss_score,
             )

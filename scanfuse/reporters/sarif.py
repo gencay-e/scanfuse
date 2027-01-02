@@ -2,10 +2,21 @@
 
 import json
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 
+from scanfuse import __version__
 from scanfuse.models import Finding, LogicalLocation, Observation, host_label
 from scanfuse.publish import publish
 from scanfuse.utils import unique_slug
+
+
+def _sarif_score(score: float) -> str:
+    text = f"{score:.10f}".rstrip("0")
+    return text + "0" if text.endswith(".") else text
+
+
+def _sarif_uri(uri: str) -> str:
+    return quote(uri.replace("\\", "/"), safe=":/?#[]@!$&'()*+,;=%")
 
 
 def _sarif_logical(item: LogicalLocation) -> dict[str, str]:
@@ -23,7 +34,7 @@ def _sarif_location(observation: Observation, uri_bases: dict[tuple[str, str | N
     location: dict[str, object] = {}
     physical = observation.physical_location
     if physical is not None:
-        artifact: dict[str, str] = {"uri": physical.uri}
+        artifact: dict[str, str] = {"uri": _sarif_uri(physical.uri)}
         if physical.uri_base_id:
             key = (physical.uri_base_id, physical.uri_base)
             if key not in uri_bases:
@@ -34,12 +45,21 @@ def _sarif_location(observation: Observation, uri_bases: dict[tuple[str, str | N
                     name = f"{physical.uri_base_id}_{counter}"
                 uri_bases[key] = name
             artifact["uriBaseId"] = uri_bases[key]
-        region = {
-            "startLine": physical.start_line, "startColumn": physical.start_column,
-            "endLine": physical.end_line, "endColumn": physical.end_column,
-        }
         physical_out: dict[str, object] = {"artifactLocation": artifact}
-        if any(value is not None for value in region.values()):
+        if physical.start_line is not None:
+            start_line = physical.start_line
+            start_col = physical.start_column
+            end_line = physical.end_line
+            end_col = physical.end_column
+            if end_line is not None and end_line < start_line:
+                end_line = None
+                end_col = None
+            if (end_line is None or end_line == start_line) and start_col is not None and end_col is not None and end_col < start_col:
+                end_col = None
+            region = {
+                "startLine": start_line, "startColumn": start_col,
+                "endLine": end_line, "endColumn": end_col,
+            }
             physical_out["region"] = {key: value for key, value in region.items() if value is not None}
         location["physicalLocation"] = physical_out
     logical = [item for ll in observation.logical_locations if (item := _sarif_logical(ll))]
@@ -49,9 +69,10 @@ def _sarif_location(observation: Observation, uri_bases: dict[tuple[str, str | N
 
 
 def export_sarif(output_dir: Path, findings: list[Finding], errors: list[dict[str, str]] | None,
-                 replace: bool) -> list[str]:
-    """Export findings as a SARIF 2.1.0 log."""
+                 replace: bool, *, triaged: list[Finding] | None = None) -> list[str]:
+    """Export findings as a SARIF 2.1.0 log. Triaged findings are suppressed results."""
     errors = errors or []
+    triaged = triaged or []
 
     def produce(staging: Path) -> list[str]:
         rules: dict[str, dict[str, object]] = {}
@@ -61,9 +82,9 @@ def export_sarif(output_dir: Path, findings: list[Finding], errors: list[dict[st
         slug_counters: dict[str, int] = {}
         # (uriBaseId of the input, its base URI) -> uriBaseId in the export.
         uri_bases: dict[tuple[str, str | None], str] = {}
-        for finding in findings:
-            if finding.identifiers:
-                base_rule_id = finding.identifiers[0]
+        for finding in [*findings, *triaged]:
+            base_rule_id = next((ident.strip() for ident in finding.identifiers if ident.strip()), None)
+            if base_rule_id is not None:
                 rule_id = base_rule_id
                 suffix = counters.get(base_rule_id, 1)
                 while rule_id in used_rule_ids:
@@ -80,7 +101,7 @@ def export_sarif(output_dir: Path, findings: list[Finding], errors: list[dict[st
                 "scanfuse-severity": finding.severity,
             }
             if finding.cvss_score is not None:
-                rule_properties["security-severity"] = str(finding.cvss_score)
+                rule_properties["security-severity"] = _sarif_score(finding.cvss_score)
             rule: dict[str, object] = {
                 "id": rule_id,
                 "name": finding.title,
@@ -88,8 +109,17 @@ def export_sarif(output_dir: Path, findings: list[Finding], errors: list[dict[st
                 "fullDescription": {"text": finding.description},
                 "properties": rule_properties,
             }
-            if finding.references:
-                rule["helpUri"] = finding.references[0]
+            for ref in finding.references:
+                candidate = ref.strip()
+                if any(c.isspace() or ord(c) < 0x20 for c in candidate):
+                    continue
+                try:
+                    parsed_ref = urlsplit(candidate)
+                except ValueError:
+                    continue
+                if parsed_ref.scheme.lower() in {"http", "https"} and parsed_ref.netloc:
+                    rule["helpUri"] = quote(candidate, safe=":/?#[]@!$&'()*+,;=%")
+                    break
             rules.setdefault(rule_id, rule)
             result_properties: dict[str, object] = {
                 **finding.model_dump(),
@@ -104,7 +134,7 @@ def export_sarif(output_dir: Path, findings: list[Finding], errors: list[dict[st
                 "evidence": [e.model_dump() for e in finding.evidence],
             }
             if finding.cvss_score is not None:
-                result_properties["security-severity"] = str(finding.cvss_score)
+                result_properties["security-severity"] = _sarif_score(finding.cvss_score)
             result: dict[str, object] = {
                 "ruleId": rule_id,
                 "level": {"Critical": "error", "High": "error", "Medium": "warning",
@@ -112,6 +142,8 @@ def export_sarif(output_dir: Path, findings: list[Finding], errors: list[dict[st
                 "message": {"text": finding.title.replace("{", "{{").replace("}", "}}")},
                 "properties": result_properties,
             }
+            if finding.status in {"new", "unchanged"}:
+                result["baselineState"] = finding.status
             # Files the parsers located come first, as physicalLocation with their region and
             # logical locations. A host is not a file: hosts stay logical locations.
             locations = [
@@ -126,9 +158,13 @@ def export_sarif(output_dir: Path, findings: list[Finding], errors: list[dict[st
             unique_locations = list({json.dumps(item, sort_keys=True): item for item in locations}.values())
             if unique_locations:
                 result["locations"] = unique_locations
+            if triaged:  # SARIF wants the property on every result of a run or on none.
+                result["suppressions"] = [
+                    {"kind": "external", "status": "accepted", "justification": finding.triage.reason}
+                ] if finding.triage else []
             results.append(result)
         run: dict[str, object] = {
-            "tool": {"driver": {"name": "scanfuse", "rules": list(rules.values())}},
+            "tool": {"driver": {"name": "scanfuse", "version": __version__, "rules": list(rules.values())}},
             "results": results,
             "invocations": [{"executionSuccessful": not errors}],
         }
@@ -140,7 +176,7 @@ def export_sarif(output_dir: Path, findings: list[Finding], errors: list[dict[st
             "version": "2.1.0",
             "runs": [run],
         }
-        (staging / "report.sarif").write_text(json.dumps(data, indent=2), encoding="utf-8")
+        (staging / "report.sarif").write_text(json.dumps(data, indent=2), encoding="utf-8", newline="\n")
         return ["report.sarif"]
 
     return publish(output_dir, "sarif", produce, replace)

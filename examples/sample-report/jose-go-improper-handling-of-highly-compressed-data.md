@@ -6,6 +6,11 @@
 
 **Source**: trivy
 
+**Affected**:
+
+- local go.mod
+
+
 **Identifiers**: CVE-2024-28180, CWE-409
 
 ## Description
@@ -13,6 +18,7 @@ Package jose aims to provide an implementation of the Javascript Object Signing 
 
 ## Remediation
 Update github.com/go-jose/go-jose/v3 from 3.0.1 to 3.0.3.
+Update gopkg.in/go-jose/go-jose.v2 from 2.6.1 to 2.6.3.
 
 ## References
 - <https://avd.aquasec.com/nvd/cve-2024-28180>
@@ -63,7 +69,7 @@ Update github.com/go-jose/go-jose/v3 from 3.0.1 to 3.0.3.
 
 ### trivy
 
-**Severity**: Medium, **CVSS Score**: 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L)
+**Severity**: Medium, **CVSS Score**: 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L), **Hosts**: local (filesystem)
 
 Package jose aims to provide an implementation of the Javascript Object Signing and Encryption set of standards. An attacker could send a JWE containing compressed data that used large amounts of memory and CPU when decompressed by Decrypt or DecryptMulti. Those functions now return an error if the decompressed data would exceed 250kB or 10x the compressed size (whichever is larger). This vulnerability has been patched in versions 4.0.1, 3.0.3 and 2.6.3.
 
@@ -75,7 +81,7 @@ Update github.com/go-jose/go-jose/v3 from 3.0.1 to 3.0.3.
 
 ### trivy
 
-**Severity**: Medium, **CVSS Score**: 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L)
+**Severity**: Medium, **CVSS Score**: 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L), **Hosts**: local (filesystem)
 
 Package jose aims to provide an implementation of the Javascript Object Signing and Encryption set of standards. An attacker could send a JWE containing compressed data that used large amounts of memory and CPU when decompressed by Decrypt or DecryptMulti. Those functions now return an error if the decompressed data would exceed 250kB or 10x the compressed size (whichever is larger). This vulnerability has been patched in versions 4.0.1, 3.0.3 and 2.6.3.
 
